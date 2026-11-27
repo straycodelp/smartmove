@@ -178,7 +178,10 @@ class TestComprehensiveE2E(unittest.TestCase):
             success = mover_default.move()
             self.assertTrue(success)
 
-            # Reset for comprehensive test
+            # Reset for comprehensive test. The default run already mapped the
+            # cross-scope link to fs2/outside_source.txt; remove it, otherwise
+            # the second run (correctly) refuses to overwrite it.
+            (fs2_mount / "outside_source.txt").unlink()
             source_dir.mkdir()
             source_file.write_text("Test content")
             os.link(source_file, outside_link)
@@ -201,14 +204,12 @@ class TestComprehensiveE2E(unittest.TestCase):
             dest_source_file = dest_dir_comprehensive / "test_file.txt"
             dest_outside_file = fs2_mount / "outside_source.txt"
 
-            if dest_outside_file.exists():
-                self.assertEqual(
-                    dest_source_file.stat().st_ino, dest_outside_file.stat().st_ino
-                )
-                self.assertEqual(dest_source_file.stat().st_nlink, 2)
-                print("✓ Comprehensive flag preserved cross-scope hardlinks")
-            else:
-                print("! Comprehensive flag behavior needs verification")
+            self.assertTrue(dest_outside_file.exists())
+            self.assertEqual(
+                dest_source_file.stat().st_ino, dest_outside_file.stat().st_ino
+            )
+            self.assertEqual(dest_source_file.stat().st_nlink, 2)
+            self.assertFalse(outside_link.exists())
 
     def test_failure_scenarios(self):
         """Test various failure conditions"""
@@ -446,6 +447,7 @@ class TestLargeScalePerformance(unittest.TestCase):
             print(f"  Move time: {move_time:.2f}s")
             print(f"  Files per second: {total_files / move_time:.1f}")
 
+    @unittest.skipUnless(os.geteuid() == 0, "E2E tests require root")
     def test_hardlink_detection_performance_only(self):
         """Benchmark hardlink detection speed on large existing dataset
 

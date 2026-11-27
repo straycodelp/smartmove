@@ -270,11 +270,40 @@ class TestSmartMoveCLI(unittest.TestCase):
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
                     mock_instance.move.return_value = False  # Simulate failure
+                    mock_instance.report.exit_code = 1
 
                     with self.assertRaises(SystemExit) as context:
                         cli.main()
 
                     self.assertEqual(context.exception.code, 1)
+
+    def test_main_function_skipped_conflicts_exit_code(self):
+        """Only skipped conflicts (nothing failed) exit with status 2"""
+
+        test_args = ["smartmove.py", str(self.source_file), str(self.dest_file)]
+
+        with patch.object(sys, "argv", test_args):
+            with patch("smartmove.cli.FileMover") as mock_mover:
+                mock_instance = mock_mover.return_value
+                mock_instance.move.return_value = False
+                mock_instance.report.exit_code = 2
+
+                with self.assertRaises(SystemExit) as context:
+                    cli.main()
+
+                self.assertEqual(context.exception.code, 2)
+
+    def test_force_flag_is_passed_to_mover(self):
+        """--force must reach FileMover, and default must be no overwrite"""
+
+        for extra, expected in (([], False), (["--force"], True), (["-f"], True)):
+            with self.subTest(args=extra):
+                argv = ["smartmove.py", str(self.source_file), str(self.dest_file)]
+                with patch.object(sys, "argv", argv + extra):
+                    with patch("smartmove.cli.FileMover") as mock_mover:
+                        mock_mover.return_value.move.return_value = True
+                        cli.main()
+                        self.assertIs(mock_mover.call_args.kwargs["force"], expected)
 
     def test_main_function_exception_handling(self):
         """Test main function handles exceptions"""
@@ -410,15 +439,26 @@ class TestSmartMoveCLI(unittest.TestCase):
                         if e.code != 0:
                             raise
 
-                    # Check if logging level was set to ERROR (default)
-                    self.assertEqual(logging.getLogger().level, logging.ERROR)
+                    # Warnings (e.g. skipped conflicts) must be visible by default
+                    self.assertEqual(logging.getLogger().level, logging.WARNING)
+
+    def test_logging_level_quiet_hides_warnings(self):
+        """--quiet keeps only errors"""
+
+        test_args = ["smartmove.py", str(self.source_file), str(self.dest_file), "-q"]
+
+        with patch.object(sys, "argv", test_args):
+            with patch("smartmove.cli.FileMover") as mock_mover:
+                mock_mover.return_value.move.return_value = True
+                cli.main()
+                self.assertEqual(logging.getLogger().level, logging.ERROR)
 
     def test_cross_filesystem_permission_validation(self):
         """Test permission validation in CrossFilesystemMover"""
 
         # Test unreadable source
         with patch("os.access") as mock_access:
-            mock_access.side_effect = lambda path, mode: (
+            mock_access.side_effect = lambda path, mode, **kwargs: (
                 mode != os.R_OK if "source" in str(path) else True
             )
 
@@ -439,7 +479,7 @@ class TestSmartMoveCLI(unittest.TestCase):
         # Test unwritable destination
         with patch("os.access") as mock_access:
             # Return False for write access on destination parent
-            def access_side_effect(path, mode):
+            def access_side_effect(path, mode, **kwargs):
                 if str(path) == str(self.dest_file.parent) and mode == os.W_OK:
                     return False
                 return True

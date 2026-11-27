@@ -1,0 +1,208 @@
+"""
+Safe transfer primitives
+
+Every entry is first materialised under a temporary name in the destination
+directory, fully written, metadata applied and verified. Only then is it
+committed to its final name. Callers delete sources only after the destination
+filesystem has been flushed with syncfs(2), which makes file data, metadata and
+directory entries of everything committed so far durable in one call.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import errno
+import logging
+import os
+import shutil
+import stat
+import uuid
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+TEMP_PREFIX = ".smartmove-"
+
+
+class IntegrityError(RuntimeError):
+    """Destination does not match the source, or the source changed meanwhile"""
+
+
+class DestinationConflict(Exception):
+    """Destination exists and must not be replaced"""
+
+    def __init__(self, path: Path, reason: str, forceable: bool):
+        super().__init__(f"{reason}: {path}")
+        self.path = path
+        self.reason = reason
+        self.forceable = forceable
+
+
+def temp_path_in(directory: Path) -> Path:
+    """Short unique temp name (independent of the final name's length)"""
+    return directory / f"{TEMP_PREFIX}{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp"
+
+
+def check_destination(dest: Path, force: bool) -> None:
+    """Raise DestinationConflict if dest must not be (re)placed"""
+    ancestor = dest.parent
+    while not os.path.lexists(ancestor) and ancestor.parent != ancestor:
+        ancestor = ancestor.parent
+    if not ancestor.is_dir():
+        raise DestinationConflict(
+            ancestor, "Destination parent is not a directory", False
+        )
+    try:
+        st = os.lstat(dest)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        raise DestinationConflict(dest, "Cannot replace a directory", False)
+    if not force:
+        raise DestinationConflict(dest, "Destination exists", True)
+
+
+_LIBC = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+
+
+def _libc_syncfs(fd: int) -> int:
+    """syncfs(2); falls back to sync(2) where syncfs is unavailable"""
+    syncfs = getattr(_LIBC, "syncfs", None)
+    if syncfs is None:
+        os.sync()
+        return 0
+    return syncfs(fd)
+
+
+def sync_filesystem(path: Path) -> None:
+    """Flush the whole filesystem holding path to stable storage.
+
+    Since Linux 5.8, syncfs also reports writeback errors that happened on the
+    filesystem since the previous call, so a failed write is never mistaken
+    for a durable copy.
+    """
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        if _libc_syncfs(fd) != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, f"syncfs failed: {os.strerror(err)}", str(path))
+    finally:
+        os.close(fd)
+
+
+def apply_ownership(path: Path, st: os.stat_result) -> None:
+    """chown without following symlinks; warn when not permitted"""
+    try:
+        os.chown(path, st.st_uid, st.st_gid, follow_symlinks=False)
+    except PermissionError:
+        hint = " - run with sudo for full preservation" if os.geteuid() != 0 else ""
+        logger.warning(f"Could not preserve ownership for {path}{hint}")
+
+
+def _same_content_identity(before: os.stat_result, after: os.stat_result) -> bool:
+    return (
+        before.st_ino == after.st_ino
+        and before.st_dev == after.st_dev
+        and before.st_size == after.st_size
+        and before.st_mtime_ns == after.st_mtime_ns
+    )
+
+
+def copy_regular(source: Path, temp: Path, source_st: os.stat_result) -> None:
+    """Copy a regular file to temp with metadata and verify it.
+
+    chown is applied before chmod/copystat: chown clears setuid/setgid bits.
+    Durability is ensured later, per batch, by sync_filesystem().
+    """
+    shutil.copyfile(source, temp)
+    apply_ownership(temp, source_st)
+    shutil.copystat(source, temp)
+
+    copied_size = os.lstat(temp).st_size
+    if copied_size != source_st.st_size:
+        raise IntegrityError(
+            f"Size mismatch for {source}: expected {source_st.st_size}, "
+            f"copied {copied_size}"
+        )
+    if not _same_content_identity(source_st, os.lstat(source)):
+        raise IntegrityError(f"Source changed during copy: {source}")
+
+
+def copy_symlink(source: Path, temp: Path, source_st: os.stat_result) -> None:
+    os.symlink(os.readlink(source), temp)
+    apply_ownership(temp, source_st)
+    _copy_times(temp, source_st, follow_symlinks=False)
+
+
+def copy_special(source: Path, temp: Path, source_st: os.stat_result) -> None:
+    """Recreate a FIFO or a character/block device node"""
+    if stat.S_ISFIFO(source_st.st_mode):
+        os.mkfifo(temp, 0o600)
+    else:
+        try:
+            os.mknod(temp, stat.S_IFMT(source_st.st_mode) | 0o600, source_st.st_rdev)
+        except PermissionError as e:
+            raise PermissionError(
+                e.errno, "Recreating device nodes requires root", str(source)
+            ) from e
+    apply_ownership(temp, source_st)
+    os.chmod(temp, stat.S_IMODE(source_st.st_mode))
+    _copy_times(temp, source_st, follow_symlinks=False)
+
+
+def _copy_times(path: Path, st: os.stat_result, follow_symlinks: bool) -> None:
+    try:
+        os.utime(
+            path,
+            ns=(st.st_atime_ns, st.st_mtime_ns),
+            follow_symlinks=follow_symlinks,
+        )
+    except (NotImplementedError, OSError) as e:
+        logger.debug(f"Could not preserve timestamps for {path}: {e}")
+
+
+def commit(temp: Path, final: Path, force: bool) -> bool:
+    """Give the temp entry its final name. Returns True if something was replaced.
+
+    Without force this uses link(2), which fails atomically if final exists,
+    so an entry appearing concurrently is never clobbered.
+    """
+    try:
+        os.link(temp, final, follow_symlinks=False)
+        return False
+    except FileExistsError:
+        if not force:
+            raise DestinationConflict(final, "Destination exists", True)
+    check_destination(final, force=True)
+    staged = temp_path_in(final.parent)
+    os.link(temp, staged, follow_symlinks=False)
+    try:
+        os.replace(staged, final)
+    except OSError:
+        remove_quietly(staged)
+        raise
+    return True
+
+
+def remove_quietly(path: Path) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        logger.error(f"Could not remove temporary file {path}: {e}")
+
+
+def apply_directory_metadata(path: Path, st: os.stat_result) -> None:
+    """Apply owner, mode and timestamps of a source directory to path"""
+    apply_ownership(path, st)
+    try:
+        os.chmod(path, stat.S_IMODE(st.st_mode))
+    except OSError as e:
+        logger.warning(f"Could not preserve permissions for {path}: {e}")
+    _copy_times(path, st, follow_symlinks=True)
+
+
+def is_cross_device(error: OSError) -> bool:
+    return error.errno == errno.EXDEV

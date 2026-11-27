@@ -4,6 +4,7 @@ Unit tests for SmartMove components
 Updated with new optimizations (mount point detection, memory index)
 """
 
+import errno
 import os
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from smartmove.core import CrossFilesystemMover, FileMover
+from smartmove.core.transfer import apply_ownership
 from smartmove.utils import DirectoryManager, ProgressReporter
 
 
@@ -108,21 +110,28 @@ class TestCrossFilesystemMover(unittest.TestCase):
 
     def test_hardlink_index_building(self):
         """Test memory index building for hardlinks"""
-        # Mock subprocess.run to simulate find command output
-        mock_output = "12345 /path/to/file1.txt\n12345 /path/to/file2.txt\n67890 /path/to/file3.txt\n"
+        # find output: NUL-separated "%D %i %p" records, read as bytes.
+        # Same inode on two devices must yield two distinct groups.
+        mock_output = (
+            b"7 12345 /path/to/file1.txt\0"
+            b"7 12345 /path/to/file2.txt\0"
+            b"8 12345 /other/fs/file.txt\0"
+            b"7 67890 /path/with\nnewline.txt\0"
+        )
 
         with patch("subprocess.run") as mock_run:
             mock_run.return_value.returncode = 0
             mock_run.return_value.stdout = mock_output
+            with patch.object(
+                self.mover, "_detect_filesystem_type", return_value="ext4"
+            ):
+                self.mover._build_hardlink_index()
 
-            self.mover._build_hardlink_index()
-
-            # Verify index was built correctly
-            self.assertIsNotNone(self.mover.hardlink_index)
-            self.assertIn(12345, self.mover.hardlink_index)
-            self.assertIn(67890, self.mover.hardlink_index)
-            self.assertEqual(len(self.mover.hardlink_index[12345]), 2)
-            self.assertEqual(len(self.mover.hardlink_index[67890]), 1)
+            index = self.mover.hardlink_index
+            self.assertEqual(len(index[(7, 12345)]), 2)
+            self.assertEqual(index[(8, 12345)], [Path("/other/fs/file.txt")])
+            self.assertEqual(index[(7, 67890)], [Path("/path/with\nnewline.txt")])
+            self.assertNotIn(12345, index)
 
     def test_hardlink_index_error_handling(self):
         """Test hardlink index handles errors gracefully"""
@@ -151,53 +160,51 @@ class TestCrossFilesystemMover(unittest.TestCase):
         """Test hardlink detection using memory index"""
         test_file = self.source_dir / "test.txt"
         test_file.write_text("test content")
+        link2 = self.source_dir / "link2.txt"
+        link3 = self.source_dir / "link3.txt"
+        os.link(test_file, link2)
+        os.link(test_file, link3)
+        unrelated = self.source_dir / "unrelated.txt"
+        unrelated.write_text("other inode")
+        st = test_file.stat()
 
-        # Mock os.stat instead of Path.stat
-        with patch("os.stat") as mock_stat:
-            # Create mock stat result
-            mock_stat_result = type("MockStat", (), {"st_nlink": 3, "st_ino": 12345})()
-            mock_stat.return_value = mock_stat_result
+        # Index entries are re-verified with lstat: stale or colliding paths
+        # (same inode number, different file) must be dropped.
+        self.mover.hardlink_index = {
+            (st.st_dev, st.st_ino): [
+                test_file,
+                link2,
+                link3,
+                unrelated,
+                Path("/does/not/exist"),
+            ]
+        }
+        self.mover._index_covers_all_devices = True
 
-            # Pre-populate index
-            self.mover.hardlink_index = {
-                12345: [
-                    Path("/path/to/file1.txt"),
-                    Path("/path/to/file2.txt"),
-                    Path("/path/to/file3.txt"),
-                ]
-            }
+        hardlinks = self.mover.find_hardlinks(test_file)
 
-            hardlinks = self.mover.find_hardlinks(test_file)
-
-            self.assertEqual(
-                len(hardlinks), 3, "Should return all hardlinks from index"
-            )
+        self.assertEqual(sorted(hardlinks), sorted([test_file, link2, link3]))
 
     def test_find_hardlinks_builds_index_on_demand(self):
-        """Test that index is built when first needed"""
+        """Test that index is built only when a file has more than one link"""
         test_file = self.source_dir / "test.txt"
         test_file.write_text("test content")
-
-        # Ensure index starts as None
         self.mover.hardlink_index = None
 
-        # Mock os.stat to simulate multiple links
-        with patch("os.stat") as mock_stat:
-            mock_stat_result = type("MockStat", (), {"st_nlink": 2, "st_ino": 12345})()
-            mock_stat.return_value = mock_stat_result
+        def mock_build_index():
+            self.mover.hardlink_index = {}
+            self.mover._index_covers_all_devices = True
 
-            # Mock _build_hardlink_index to set up empty index
-            def mock_build_index():
-                self.mover.hardlink_index = {}
+        with patch.object(
+            self.mover, "_build_hardlink_index", side_effect=mock_build_index
+        ) as mock_build:
+            self.assertEqual(self.mover.find_hardlinks(test_file), [test_file])
+            mock_build.assert_not_called()
 
-            with patch.object(
-                self.mover, "_build_hardlink_index", side_effect=mock_build_index
-            ) as mock_build:
-                hardlinks = self.mover.find_hardlinks(test_file)
-                mock_build.assert_called_once()
-                # Should return the test file since index is empty
-                self.assertEqual(len(hardlinks), 1)
-                self.assertEqual(hardlinks[0], test_file)
+            os.link(test_file, self.source_dir / "link.txt")
+            hardlinks = self.mover.find_hardlinks(test_file)
+            mock_build.assert_called_once()
+            self.assertEqual(hardlinks, [test_file])
 
     def test_map_hardlink_destination_within_scope(self):
         """Test hardlink destination mapping for files within move scope"""
@@ -216,139 +223,92 @@ class TestCrossFilesystemMover(unittest.TestCase):
         expected_dest = self.temp_dir / "outside" / "file.txt"
         self.assertEqual(mapped_dest, expected_dest)
 
-    def test_create_file_preserves_stats(self):
-        """Test that file creation preserves ownership and permissions"""
+    def _real_mover(self, source, dest, **kwargs):
+        return CrossFilesystemMover(
+            source,
+            dest,
+            dry_run=False,
+            quiet=True,
+            dir_manager=DirectoryManager(dry_run=False),
+            **kwargs,
+        )
+
+    def _hardlinked_pair(self):
+        test_file = self.source_dir / "test.txt"
+        test_file.write_text("content")
+        link_file = self.source_dir / "link.txt"
+        os.link(test_file, link_file)
+        return test_file, link_file
+
+    def _preset_index(self, mover, *paths):
+        st = paths[0].stat()
+        mover.hardlink_index = {(st.st_dev, st.st_ino): list(paths)}
+        mover._index_covers_all_devices = True
+
+    def _assert_group_untouched(self, test_file, link_file):
+        self.assertEqual(test_file.stat().st_nlink, 2)
+        self.assertEqual(link_file.read_text(), "content")
+        self.assertEqual(list(self.dest_dir.glob(".smartmove-*")), [])
+
+    def test_copy_applies_owner_before_mode(self):
+        """chown clears setuid/setgid bits, so it must run before copystat"""
         source_file = self.source_dir / "test.txt"
         source_file.write_text("test content")
         dest_file = self.dest_dir / "copied.txt"
+        calls = []
+        real_chown, real_copystat = os.chown, shutil.copystat
 
-        # Test in non-dry-run mode
-        real_mover = CrossFilesystemMover(
-            self.source_dir,
-            self.dest_dir,
-            dry_run=False,
-            quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
+        def spy_chown(*args, **kwargs):
+            calls.append("chown")
+            return real_chown(*args, **kwargs)
 
-        with patch("shutil.copy2") as mock_copy:
-            with patch("os.chmod") as mock_chmod:
-                with patch("os.chown") as mock_chown:
-                    success = real_mover.create_file(source_file, dest_file)
+        def spy_copystat(*args, **kwargs):
+            calls.append("copystat")
+            return real_copystat(*args, **kwargs)
 
-                    self.assertTrue(success)
-                    mock_copy.assert_called_once_with(source_file, dest_file)
-                    mock_chmod.assert_called_once()
-                    mock_chown.assert_called_once()
+        mover = self._real_mover(source_file, dest_file)
+        with patch("os.chown", side_effect=spy_chown):
+            with patch("shutil.copystat", side_effect=spy_copystat):
+                self.assertTrue(mover.move_file())
 
-    def test_create_hardlink_cross_device_fallback(self):
-        """Test hardlink creation falls back to copy on cross-device error"""
-        primary_file = self.dest_dir / "primary.txt"
-        primary_file.write_text("content")
-        dest_link = self.dest_dir / "hardlink.txt"
-        source_file = self.source_dir / "source.txt"
-        source_file.write_text("content")
+        self.assertEqual(calls[:2], ["chown", "copystat"])
+        self.assertEqual(dest_file.read_text(), "test content")
+        self.assertFalse(source_file.exists())
 
-        real_mover = CrossFilesystemMover(
-            self.source_dir,
-            self.dest_dir,
-            dry_run=False,
-            quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
+    def test_hardlink_commit_errors_keep_sources(self):
+        """A failing link(2) at the destination rolls back and keeps sources"""
+        for error in (errno.EXDEV, errno.EIO):
+            with self.subTest(errno=errno.errorcode[error]):
+                for path in list(self.source_dir.iterdir()) + list(
+                    self.dest_dir.iterdir()
+                ):
+                    path.unlink()
+                test_file, link_file = self._hardlinked_pair()
+                mover = self._real_mover(self.source_dir, self.dest_dir)
+                self._preset_index(mover, test_file, link_file)
+                real_link = os.link
 
-        # Mock os.link to raise cross-device error
-        with patch("os.link", side_effect=OSError(18, "Cross-device link")):
-            with patch.object(
-                real_mover, "create_file", return_value=True
-            ) as mock_create:
-                success = real_mover.create_hardlink(
-                    primary_file, dest_link, source_file
-                )
+                def failing_link(src, dst, *args, _error=error, **kwargs):
+                    if Path(dst).name == "link.txt":
+                        raise OSError(_error, os.strerror(_error))
+                    return real_link(src, dst, *args, **kwargs)
 
-                self.assertTrue(success)
-                mock_create.assert_called_once_with(source_file, dest_link, None)
+                with patch("os.link", side_effect=failing_link):
+                    success = mover.move_hardlink_group(
+                        test_file, self.dest_dir / "test.txt"
+                    )
 
-    def test_create_hardlink_success(self):
-        """Test successful hardlink creation"""
-        primary_file = self.dest_dir / "primary.txt"
-        primary_file.write_text("content")
-        dest_link = self.dest_dir / "hardlink.txt"
-        source_file = self.source_dir / "source.txt"
-        source_file.write_text("content")
-
-        real_mover = CrossFilesystemMover(
-            self.source_dir,
-            self.dest_dir,
-            dry_run=False,
-            quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
-
-        success = real_mover.create_hardlink(primary_file, dest_link, source_file)
-
-        self.assertTrue(success)
-        self.assertTrue(dest_link.exists())
-        self.assertEqual(primary_file.stat().st_ino, dest_link.stat().st_ino)
-
-    def test_create_hardlink_non_cross_device_error(self):
-        """Test hardlink creation with non-cross-device OSError"""
-        primary_file = self.dest_dir / "primary.txt"
-        primary_file.write_text("content")
-        dest_link = self.dest_dir / "hardlink.txt"
-        source_file = self.source_dir / "source.txt"
-        source_file.write_text("content")
-
-        real_mover = CrossFilesystemMover(
-            self.source_dir,
-            self.dest_dir,
-            dry_run=False,
-            quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
-
-        # Mock os.link to raise non-cross-device error
-        with patch("os.link", side_effect=OSError(13, "Permission denied")):
-            success = real_mover.create_hardlink(primary_file, dest_link, source_file)
-
-            self.assertTrue(success)
-
-    def test_create_hardlink_final_path_logging(self):
-        """Test that final path is logged correctly"""
-        primary_file = self.dest_dir / "primary.txt"
-        primary_file.write_text("content")
-        dest_link = self.dest_dir / "temp.txt.smartmove_123"
-        final_path = self.dest_dir / "final.txt"
-        source_file = self.source_dir / "source.txt"
-        source_file.write_text("content")
-
-        real_mover = CrossFilesystemMover(
-            self.source_dir,
-            self.dest_dir,
-            dry_run=False,
-            quiet=False,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
-
-        with patch.object(real_mover, "_print_action") as mock_print:
-            success = real_mover.create_hardlink(
-                primary_file, dest_link, source_file, final_path
-            )
-
-            self.assertTrue(success)
-            # Should log final_path, not dest_link
-            mock_print.assert_called_once()
-            call_args = mock_print.call_args[0][0]
-            self.assertIn(str(final_path), call_args)
-            self.assertNotIn("smartmove_123", call_args)
+                self.assertFalse(success)
+                self.assertFalse((self.dest_dir / "test.txt").exists())
+                self._assert_group_untouched(test_file, link_file)
+                self.assertTrue(mover.report.failed)
 
     def test_space_validation_calculation_failure(self):
         """Test space validation when source size calculation fails"""
-        # Create mover that will fail during space calculation
         large_dir = self.source_dir / "large"
         large_dir.mkdir()
 
-        with patch("pathlib.Path.rglob", side_effect=PermissionError("Access denied")):
+        with patch("os.walk", side_effect=PermissionError("Access denied")):
             with self.assertRaises(RuntimeError) as context:
                 CrossFilesystemMover(
                     self.source_dir,
@@ -378,37 +338,28 @@ class TestCrossFilesystemMover(unittest.TestCase):
         self.assertEqual(mapped, expected)
 
     def test_atomic_operation_partial_failure(self):
-        """Test atomic operation cleanup on partial failure"""
-        # Create test file with hardlinks
-        test_file = self.source_dir / "test.txt"
-        test_file.write_text("content")
-        link_file = self.source_dir / "link.txt"
-        os.link(test_file, link_file)
+        """A commit failing midway removes what was already committed"""
+        from smartmove.core import filesystem as fs_module
 
-        real_mover = CrossFilesystemMover(
-            self.source_dir,
-            self.dest_dir,
-            dry_run=False,
-            quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
+        test_file, link_file = self._hardlinked_pair()
+        mover = self._real_mover(self.source_dir, self.dest_dir)
+        self._preset_index(mover, test_file, link_file)
+        real_commit = fs_module.commit
+        calls = []
 
-        # Mock find_hardlinks to return both files
-        with patch.object(
-            real_mover, "find_hardlinks", return_value=[test_file, link_file]
-        ):
-            # Mock create_hardlink to fail on second call
-            with patch.object(real_mover, "create_hardlink", side_effect=[True, False]):
-                with patch.object(real_mover, "create_file", return_value=True):
-                    # Should fail and cleanup temp files
-                    success = real_mover.move_hardlink_group(
-                        test_file, self.dest_dir / "moved.txt"
-                    )
+        def flaky_commit(temp, final, force):
+            calls.append(final)
+            if len(calls) == 2:
+                raise OSError(errno.EIO, "Injected failure")
+            return real_commit(temp, final, force)
 
-                    self.assertFalse(success)
-                    # Verify no temp files left behind
-                    temp_files = list(self.dest_dir.glob("*.smartmove_*"))
-                    self.assertEqual(len(temp_files), 0)
+        with patch.object(fs_module, "commit", side_effect=flaky_commit):
+            success = mover.move_hardlink_group(test_file, self.dest_dir / "moved.txt")
+
+        self.assertFalse(success)
+        self.assertEqual(len(calls), 2)
+        self.assertFalse((self.dest_dir / "moved.txt").exists())
+        self._assert_group_untouched(test_file, link_file)
 
     def test_hardlink_detection_timeout(self):
         """Test hardlink detection timeout handling"""
@@ -455,7 +406,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             source_scope=True,
         )
         mock_result = MagicMock()
-        mock_result.stdout = ""
+        mock_result.stdout = b""
         with patch("subprocess.run", return_value=mock_result) as mock_run:
             with patch.object(mover, "_detect_filesystem_type", return_value="ext4"):
                 mover._build_hardlink_index()
@@ -495,7 +446,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dir_manager=DirectoryManager(),
         )
         mock_result = MagicMock()
-        mock_result.stdout = ""
+        mock_result.stdout = b""
         with patch.object(mover, "_detect_filesystem_type", return_value="ntfs"):
             with patch("subprocess.run", return_value=mock_result):
                 with self.assertLogs(
@@ -541,9 +492,8 @@ class TestCrossFilesystemMover(unittest.TestCase):
         test_file.write_text("test content")
         dest_file = self.dest_dir / "moved.txt"
 
-        # Mark inode as already processed
-        test_inode = test_file.stat().st_ino
-        self.mover.moved_inodes.add(test_inode)
+        # Mark file as already processed (e.g. as part of a hardlink group)
+        self.mover.handled_paths.add(test_file)
 
         success = self.mover.move_hardlink_group(test_file, dest_file)
 
@@ -563,63 +513,28 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dest_file.exists(), "Destination file should not be created in dry-run"
         )
 
-    def test_ownership_preservation_warning_suggests_sudo(self):
-        """Test that ownership warning suggests sudo when not root"""
+    def _ownership_warnings(self, euid):
         source_file = self.source_dir / "test.txt"
         source_file.write_text("content")
         dest_file = self.dest_dir / "moved.txt"
-
-        real_mover = CrossFilesystemMover(
-            source_file,
-            dest_file,
-            dry_run=False,
-            quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
-
-        # Mock os.geteuid to simulate non-root
-        with patch("os.geteuid", return_value=1000):
+        dest_file.write_text("content")
+        with patch("os.geteuid", return_value=euid):
             with patch(
                 "os.chown", side_effect=PermissionError("Operation not permitted")
             ):
                 with self.assertLogs(level="WARNING") as log:
-                    result = real_mover.create_file(source_file, dest_file)
-                    print(f"Result: {result}")
-                    print(f"Log output: {log.output}")
+                    apply_ownership(dest_file, source_file.stat())
+        return log.output[0]
 
-                    # Check that warning suggests sudo
-                    warning_msg = log.output[0] if log.output else ""
-                    self.assertIn("run with sudo", warning_msg.lower())
+    def test_ownership_preservation_warning_suggests_sudo(self):
+        """Test that ownership warning suggests sudo when not root"""
+        self.assertIn("run with sudo", self._ownership_warnings(1000).lower())
 
     def test_ownership_preservation_warning_no_sudo_when_root(self):
         """Test that ownership warning doesn't suggest sudo when already root"""
-        source_file = self.source_dir / "test.txt"
-        source_file.write_text("content")
-        dest_file = self.dest_dir / "moved.txt"
-
-        real_mover = CrossFilesystemMover(
-            source_file,
-            dest_file,
-            dry_run=False,
-            quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
-
-        # Mock os.geteuid to simulate root
-        with patch("os.geteuid", return_value=0):
-            with patch(
-                "os.chown", side_effect=PermissionError("Operation not permitted")
-            ):
-                with patch("shutil.copy2"):  # Ensure file creation succeeds
-                    with patch("os.chmod"):  # Ensure chmod succeeds
-                        with self.assertLogs(level="WARNING") as log:
-                            result = real_mover.create_file(source_file, dest_file)
-                            self.assertTrue(result)
-
-                            # Check that warning doesn't suggest sudo
-                            warning_msg = log.output[0]
-                            self.assertNotIn("sudo", warning_msg.lower())
-                            self.assertIn("Could not preserve ownership", warning_msg)
+        warning_msg = self._ownership_warnings(0)
+        self.assertNotIn("sudo", warning_msg.lower())
+        self.assertIn("Could not preserve ownership", warning_msg)
 
     def test_comprehensive_scan_subprocess_error(self):
         """Test comprehensive scan with subprocess error"""
@@ -914,9 +829,13 @@ class TestFilesystemDetection(unittest.TestCase):
         dest_file = self.temp_dir / "dest.txt"
         source_file.write_text("test")
 
-        with patch("pathlib.Path.stat", side_effect=self.make_stat_side_effect([123])):
-            mover = FileMover(source_file, dest_file, dry_run=True)
-            result = mover._detect_same_filesystem()
+        mover = FileMover(source_file, dest_file, dry_run=True)
+        # Source is inspected with lstat (it may be a symlink), dest with stat
+        with patch("os.lstat", side_effect=self.make_stat_side_effect([123])):
+            with patch(
+                "pathlib.Path.stat", side_effect=self.make_stat_side_effect([123])
+            ):
+                result = mover._detect_same_filesystem()
 
             self.assertTrue(
                 result, "Same device IDs should be detected as same filesystem"
@@ -933,10 +852,11 @@ class TestFilesystemDetection(unittest.TestCase):
         mover = FileMover(source_file, dest_file, dry_run=True)
 
         # Now mock stat for the actual detection call
-        with patch(
-            "pathlib.Path.stat", side_effect=self.make_stat_side_effect([123, 456])
-        ):
-            result = mover._detect_same_filesystem()
+        with patch("os.lstat", side_effect=self.make_stat_side_effect([123])):
+            with patch(
+                "pathlib.Path.stat", side_effect=self.make_stat_side_effect([456])
+            ):
+                result = mover._detect_same_filesystem()
 
             self.assertFalse(
                 result,

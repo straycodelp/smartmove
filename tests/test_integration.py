@@ -5,6 +5,8 @@ Integration tests for SmartMove
 
 import os
 import shutil
+import socket
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -334,7 +336,7 @@ class TestSmartMoveIntegration(unittest.TestCase):
 
         with patch("subprocess.run") as mock_run:
             mock_run.return_value.returncode = 0
-            mock_run.return_value.stdout = "12345 /path/file.txt\n"
+            mock_run.return_value.stdout = b"1 12345 /path/file.txt\0"
 
             test_files = created_groups["test_group"]
 
@@ -376,56 +378,22 @@ class TestSmartMoveIntegration(unittest.TestCase):
             self.assertFalse(result)
 
     def test_move_unsupported_source_type(self):
-        """Test move with unsupported source type"""
-        source_file = self.source_dir / "test.txt"
-        source_file.write_text("test content")
-        dest_file = self.dest_dir / "moved.txt"
+        """A socket cannot be moved: it is reported and left untouched"""
+        source_sock = self.source_dir / "app.sock"
+        sock = socket.socket(socket.AF_UNIX)
+        self.addCleanup(sock.close)
+        sock.bind(str(source_sock))
+        dest_file = self.dest_dir / "moved.sock"
 
-        mover = FileMover(source_file, dest_file, dry_run=True)
+        mover = FileMover(source_sock, dest_file, dry_run=False, quiet=True)
 
-        # Store original methods
-        original_is_file = Path.is_file
-        original_is_dir = Path.is_dir
-
-        def mock_is_file(self):
-            if self == mover.source_path:
-                return False
-            return original_is_file(self)
-
-        def mock_is_dir(self):
-            if self == mover.source_path:
-                return False
-            return original_is_dir(self)
-
-        # Force cross-filesystem path where type check happens
         with patch.object(mover, "_detect_same_filesystem", return_value=False):
-            with patch.object(Path, "is_file", mock_is_file):
-                with patch.object(Path, "is_dir", mock_is_dir):
-                    result = mover.move()
-                    self.assertFalse(result)
+            result = mover.move()
 
-    def test_hardlink_creation_permission_retry(self):
-        """Test hardlink creation with permission retry fallback"""
-        source_file = self.source_dir / "test.txt"
-        source_file.write_text("content")
-        dest_file = self.dest_dir / "moved.txt"
-
-        mover = CrossFilesystemMover(
-            source_file,
-            dest_file,
-            dry_run=False,
-            quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
-
-        primary_file = dest_file
-        dest_link = self.dest_dir / "link.txt"
-
-        with patch("os.link", side_effect=PermissionError("Access denied")):
-            with patch.object(mover, "create_file", return_value=True) as mock_create:
-                result = mover.create_hardlink(primary_file, dest_link, source_file)
-                self.assertTrue(result)
-                mock_create.assert_called_once()
+        self.assertFalse(result)
+        self.assertTrue(stat.S_ISSOCK(source_sock.lstat().st_mode))
+        self.assertFalse(os.path.lexists(dest_file))
+        self.assertEqual(mover.report.exit_code, 1)
 
     def test_progress_integration_with_move(self):
         """Test progress reporting during directory move operations"""
@@ -751,7 +719,7 @@ class TestEdgeCaseHandling(unittest.TestCase):
         )
 
     def test_disk_space_exhaustion_handling(self):
-        """Test graceful handling of disk space exhaustion"""
+        """ENOSPC while copying: source kept, no partial destination"""
 
         source_file = self.source_dir / "test.txt"
         source_file.write_text("content")
@@ -765,13 +733,15 @@ class TestEdgeCaseHandling(unittest.TestCase):
             dir_manager=DirectoryManager(dry_run=False),
         )
 
-        # Mock disk space exhaustion
-        with patch("shutil.copy2") as mock_copy:
-            mock_copy.side_effect = OSError(28, "No space left on device")
+        with patch(
+            "shutil.copyfile", side_effect=OSError(28, "No space left on device")
+        ):
+            result = mover.move_file()
 
-            # Should handle gracefully, not crash
-            result = mover.create_file(source_file, dest_file)
-            self.assertFalse(result, "Should return False on space exhaustion")
+        self.assertFalse(result, "Should return False on space exhaustion")
+        self.assertEqual(source_file.read_text(), "content")
+        self.assertFalse(dest_file.exists())
+        self.assertEqual(list(self.dest_dir.glob(".smartmove-*")), [])
 
     def test_symlink_preservation(self):
         """Test symbolic link preservation behavior"""
@@ -799,37 +769,7 @@ class TestEdgeCaseHandling(unittest.TestCase):
         self.assertTrue(moved_symlink.is_symlink(), "Should preserve valid symlinks")
         self.assertTrue(moved_broken.is_symlink(), "Should preserve broken symlinks")
 
-    def test_permission_error_retry_logic(self):
-        """Test retry logic for permission errors"""
-
-        source_file = self.source_dir / "test.txt"
-        source_file.write_text("content")
-        dest_file = self.dest_dir / "moved.txt"
-
-        mover = CrossFilesystemMover(
-            source_file,
-            dest_file,
-            dry_run=False,
-            quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
-        )
-
-        # Save original function before patching
-        original_copy2 = shutil.copy2
-        call_count = 0
-
-        def mock_copy_with_retry(*args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                raise PermissionError("Permission denied")
-            else:
-                return original_copy2(*args, **kwargs)
-
-        with patch("shutil.copy2", side_effect=mock_copy_with_retry):
-            result = mover.create_file(source_file, dest_file)
-            self.assertTrue(result, "Should retry on permission error")
-
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses directory write permissions")
     def test_destination_permission_validation(self):
         """Test destination permission validation during initialization"""
         # Create unwritable destination

@@ -16,6 +16,7 @@ import logging
 import sys
 
 from smartmove.core import FileMover
+from smartmove.core.report import EXIT_FAILED
 
 # Configure logging
 logging.basicConfig(
@@ -70,19 +71,27 @@ def main():
         action="store_true",
         help="Limit hardlink scan to source directory only (faster, misses cross-scope hardlinks)",
     )
+    parser.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help="Overwrite existing destination files (directories are never replaced)",
+    )
     parser.add_argument("--version", action="version", version="SmartMove 0.3.0")
 
     args = parser.parse_args()
 
-    # Set logging levels
+    # Set logging levels: warnings (e.g. skipped conflicts) are shown by default
     if args.debug:
         if not args.verbose:
             parser.error("--debug requires --verbose")
         logging.getLogger().setLevel(logging.DEBUG)
     elif args.verbose:
         logging.getLogger().setLevel(logging.INFO)
-    else:
+    elif args.quiet:
         logging.getLogger().setLevel(logging.ERROR)
+    else:
+        logging.getLogger().setLevel(logging.WARNING)
 
     try:
         mover = FileMover(
@@ -95,12 +104,15 @@ def main():
             show_progress=not args.no_progress,
             no_hardlink_scan=args.no_hardlink_scan,
             source_scope=args.source_scope,
+            force=args.force,
         )
         success = mover.move()
 
         if not success:
-            logger.error("Operation failed")
-            sys.exit(1)
+            exit_code = mover.report.exit_code or EXIT_FAILED
+            if exit_code == EXIT_FAILED:
+                logger.error("Operation failed")
+            sys.exit(exit_code)
 
     except Exception as e:
         logger.error(f"Fatal error: {e}")
