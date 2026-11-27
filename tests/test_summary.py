@@ -1,0 +1,131 @@
+"""
+End-of-run summary and machine-readable --json output (real CLI, real filesystems).
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+
+def run_cli(*args):
+    return subprocess.run(
+        [sys.executable, "-m", "smartmove", *map(str, args)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def _tree(src):
+    (src / "sub").mkdir(parents=True)
+    (src / "a.txt").write_bytes(b"a" * 100)
+    (src / "sub" / "b.txt").write_bytes(b"b" * 50)
+    os.link(src / "a.txt", src / "sub" / "a_link.txt")
+    os.symlink("a.txt", src / "sym")
+
+
+def test_json_reports_a_successful_cross_filesystem_move(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src)
+
+    result = run_cli(src, dst_base / "tree", "--json")
+
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)  # stdout holds only the JSON document
+    assert report["status"] == "ok"
+    assert report["exit_code"] == 0
+    assert report["dry_run"] is False
+    assert report["method"] == "copy"
+    assert report["entries_moved"] == 4  # a.txt, a_link.txt, b.txt, sym
+    assert report["bytes_copied"] == 150  # hardlinked data counted once
+    assert report["hardlink_groups"] == 1
+    assert report["directories_created"] == 2
+    assert report["skipped"] == [] and report["failed"] == []
+    assert report["source"] == str(src)
+    assert report["destination"] == str(dst_base / "tree")
+
+
+def test_json_lists_skipped_conflicts(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src)
+    (dst_base / "tree").mkdir()
+    (dst_base / "tree" / "sub").mkdir()
+    (dst_base / "tree" / "sub" / "b.txt").write_text("old")
+
+    result = run_cli(src, dst_base, "--json")
+
+    assert result.returncode == 2
+    report = json.loads(result.stdout)
+    assert report["status"] == "partial"
+    assert report["exit_code"] == 2
+    assert report["skipped"] == [
+        {
+            "path": str(dst_base / "tree" / "sub" / "b.txt"),
+            "reason": "Destination exists",
+        }
+    ]
+    assert report["entries_moved"] == 3
+
+
+def test_json_dry_run_counts_planned_work_and_touches_nothing(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src)
+
+    result = run_cli(src, dst_base / "tree", "--json", "--dry-run")
+
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["dry_run"] is True
+    assert report["entries_moved"] == 4
+    assert not (dst_base / "tree").exists()
+    assert (src / "a.txt").exists()
+
+
+def test_json_same_filesystem_rename(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "f").write_text("x")
+
+    result = run_cli(tmp_path / "src", tmp_path / "dst", "--json")
+
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["method"] == "rename"
+    assert report["status"] == "ok"
+
+
+def test_json_fatal_error_is_still_json(tmp_path):
+    result = run_cli(tmp_path / "missing", tmp_path / "dst", "--json")
+
+    assert result.returncode == 1
+    report = json.loads(result.stdout)
+    assert report["status"] == "error"
+    assert "does not exist" in report["error"]
+
+
+def test_human_summary_line(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src)
+
+    result = run_cli(src, dst_base / "tree", "--no-progress")
+
+    assert result.returncode == 0, result.stderr
+    last = result.stdout.strip().splitlines()[-1]
+    assert "Moved 4 entries" in last
+    assert "1 hardlink group" in last
+    assert "0 skipped, 0 failed" in last
+
+
+def test_quiet_prints_nothing_on_success(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src)
+
+    result = run_cli(src, dst_base / "tree", "-q")
+
+    assert result.returncode == 0
+    assert result.stdout == ""

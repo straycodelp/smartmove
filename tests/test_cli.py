@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from smartmove import cli
 from smartmove.core import CrossFilesystemMover
+from smartmove.core.report import MoveReport
 from smartmove.utils import DirectoryManager
 
 
@@ -43,6 +44,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):  # Mock root
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -67,6 +69,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):  # Mock root
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -91,6 +94,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):  # Mock root
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -116,6 +120,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -155,6 +160,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -181,6 +187,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -207,6 +214,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -233,6 +241,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -253,6 +262,7 @@ class TestSmartMoveCLI(unittest.TestCase):
         with patch.object(sys, "argv", test_args):
             with patch("smartmove.cli.FileMover") as mock_mover:
                 mock_instance = mock_mover.return_value
+                mock_instance.report = MoveReport()
                 mock_instance.move.return_value = True
 
                 try:
@@ -269,8 +279,9 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.cli.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = False  # Simulate failure
-                    mock_instance.report.exit_code = 1
+                    mock_instance.report.fail(Path("x"), "boom")
 
                     with self.assertRaises(SystemExit) as context:
                         cli.main()
@@ -285,8 +296,9 @@ class TestSmartMoveCLI(unittest.TestCase):
         with patch.object(sys, "argv", test_args):
             with patch("smartmove.cli.FileMover") as mock_mover:
                 mock_instance = mock_mover.return_value
+                mock_instance.report = MoveReport()
                 mock_instance.move.return_value = False
-                mock_instance.report.exit_code = 2
+                mock_instance.report.skip(Path("x"), "Destination exists")
 
                 with self.assertRaises(SystemExit) as context:
                     cli.main()
@@ -302,6 +314,7 @@ class TestSmartMoveCLI(unittest.TestCase):
                 with patch.object(sys, "argv", argv + extra):
                     with patch("smartmove.cli.FileMover") as mock_mover:
                         mock_mover.return_value.move.return_value = True
+                        mock_mover.return_value.report = MoveReport()
                         cli.main()
                         self.assertIs(mock_mover.call_args.kwargs["force"], expected)
 
@@ -334,6 +347,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -359,6 +373,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -385,6 +400,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -411,6 +427,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -431,6 +448,7 @@ class TestSmartMoveCLI(unittest.TestCase):
             with patch("os.geteuid", return_value=0):
                 with patch("smartmove.FileMover") as mock_mover:
                     mock_instance = mock_mover.return_value
+                    mock_instance.report = MoveReport()
                     mock_instance.move.return_value = True
 
                     try:
@@ -450,6 +468,7 @@ class TestSmartMoveCLI(unittest.TestCase):
         with patch.object(sys, "argv", test_args):
             with patch("smartmove.cli.FileMover") as mock_mover:
                 mock_mover.return_value.move.return_value = True
+                mock_mover.return_value.report = MoveReport()
                 cli.main()
                 self.assertEqual(logging.getLogger().level, logging.ERROR)
 

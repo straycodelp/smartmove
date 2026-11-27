@@ -369,6 +369,7 @@ class CrossFilesystemMover:
             return False
         if self.dry_run:
             self._print_planned(pairs)
+            self.report.record_moved(len(pairs), self._data_size(st), len(pairs) > 1)
             return True
 
         committed = []
@@ -411,8 +412,12 @@ class CrossFilesystemMover:
                 remove_quietly(temp)
                 self._untrack_temp_file(temp)
 
+    @staticmethod
+    def _data_size(st):
+        return st.st_size if stat.S_ISREG(st.st_mode) else 0
+
     def _queue_removal(self, pairs, st):
-        self._pending.append(pairs)
+        self._pending.append((pairs, st))
         if stat.S_ISREG(st.st_mode):
             self._pending_bytes += st.st_size
         if (
@@ -430,19 +435,20 @@ class CrossFilesystemMover:
             for directory in self._sync_targets(batch):
                 sync_filesystem(directory)
         except OSError as e:
-            for pairs in batch:
+            for pairs, _st in batch:
                 self._fail(
                     pairs[0][0],
                     f"Destination could not be flushed to disk, source kept: {e}",
                 )
             return
-        for pairs in batch:
-            self._remove_sources(pairs)
+        for pairs, st in batch:
+            removed = self._remove_sources(pairs)
+            self.report.record_moved(removed, self._data_size(st), len(pairs) > 1)
 
     @staticmethod
     def _sync_targets(batch):
         """One directory per destination device touched by the batch"""
-        parents = {dest.parent for pairs in batch for _, dest in pairs}
+        parents = {dest.parent for pairs, _st in batch for _, dest in pairs}
         targets = {}
         for parent in parents:
             targets.setdefault(os.stat(parent).st_dev, parent)
@@ -460,12 +466,13 @@ class CrossFilesystemMover:
         return not conflicts
 
     def _ensure_parent(self, source, dest):
-        """Create missing destination parents; cross-scope ones mirror the source"""
-        if dest.parent.is_dir():
-            return
-        if dest.is_relative_to(self.dest_path):
-            self.dir_manager.ensure_directory(dest.parent)
-        else:
+        """Create missing destination parents with the source dirs' metadata.
+
+        Happens for links outside the source, and for links in subdirectories
+        the walk has not reached yet. Source and destination parents align in
+        both cases because destinations are derived from relative paths.
+        """
+        if not dest.parent.is_dir():
             self._mirror_parents(source.parent, dest.parent)
 
     def _mirror_parents(self, source_dir, dest_dir):
@@ -478,6 +485,7 @@ class CrossFilesystemMover:
             source_st = os.lstat(source_dir)
             os.mkdir(dest_dir, 0o700)
             self._created_dirs.append((dest_dir, source_st))
+            self.report.directories_created += 1
 
     def _rollback(self, committed):
         for dest, replaced in committed:
@@ -487,17 +495,19 @@ class CrossFilesystemMover:
                 remove_quietly(dest)
 
     def _remove_sources(self, pairs):
-        ok = True
+        """Delete sources of a flushed group; returns how many were removed"""
+        removed = 0
         first_dest = pairs[0][1]
         for index, (source, dest) in enumerate(pairs):
             verb = "Created" if index == 0 else "Linked"
             self._print_action(f"✓ {verb}: {dest if index else first_dest}")
             try:
                 os.unlink(source)
+                removed += 1
                 self._print_action(f"✓ Removed: {source}")
             except OSError as e:
-                ok = self._fail(source, f"Copied but source could not be removed: {e}")
-        return ok
+                self._fail(source, f"Copied but source could not be removed: {e}")
+        return removed
 
     def _print_planned(self, pairs):
         for index, (source, dest) in enumerate(pairs):
@@ -613,6 +623,7 @@ class CrossFilesystemMover:
         if self.dry_run:
             self._print_action(f"Would create directory: {dest_dir}")
             self._dirs_ok.add(source_dir)
+            self.report.directories_created += 1
             return True
         try:
             source_st = os.lstat(source_dir)
@@ -620,6 +631,7 @@ class CrossFilesystemMover:
         except OSError as e:
             return self._fail(source_dir, f"Cannot create destination directory: {e}")
         self._created_dirs.append((dest_dir, source_st))
+        self.report.directories_created += 1
         self._dirs_ok.add(source_dir)
         return True
 

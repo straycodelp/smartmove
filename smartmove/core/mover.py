@@ -60,7 +60,11 @@ class FileMover:
         self.no_hardlink_scan = no_hardlink_scan
         self.source_scope = source_scope
         self.force = force
-        self.report = MoveReport()
+        self.report = MoveReport(
+            source=str(self.source_path),
+            destination=str(self.dest_path),
+            dry_run=dry_run,
+        )
 
         if not os.path.lexists(self.source_path):
             raise ValueError(f"Source does not exist: {source_path}")
@@ -137,8 +141,10 @@ class FileMover:
             return self._skip(conflict)
 
         action = f"{self.source_path} → {self.dest_path}"
+        self.report.method = "rename"
         if self.dry_run:
             self._print_action(f"Would move: {action}")
+            self.report.entries_moved = 1
             return True
         try:
             self._rename_no_clobber()
@@ -153,6 +159,7 @@ class FileMover:
             self.report.fail(self.source_path, str(e))
             return False
         self._print_action(f"✓ Moved: {action}")
+        self.report.entries_moved = 1
         return True
 
     def _rename_no_clobber(self):
@@ -193,8 +200,7 @@ class FileMover:
     def move(self):
         """Execute the move operation"""
         if self.dry_run:
-            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S,%f")[:-3]
-            print(f"{timestamp} - DRY RUN - Previewing actions only")
+            self._print_action("DRY RUN - Previewing actions only")
 
         # Create parent directory if needed
         if self.create_parents and not self.dest_path.parent.exists():
@@ -211,6 +217,7 @@ class FileMover:
                 success = self._simple_move()
             except _NeedsCrossFilesystemMove:
                 logger.info("rename refused across mounts, copying instead")
+                self.report.method = "copy"
                 success = self._cross_filesystem_move()
         else:
             logger.info("Cross-filesystem operation detected")

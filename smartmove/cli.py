@@ -6,29 +6,30 @@ Moves files/directories between filesystems while preserving hardlink relationsh
 Uses mv-like interface with automatic cross-filesystem detection.
 
 Usage:
-    sudo python3 smartmove.py SOURCE DEST [options]
-    sudo python3 smartmove.py "/mnt/ssd/movie" "/mnt/hdd/movie" --dry-run
-    sudo python3 smartmove.py "/mnt/ssd/movie" "/mnt/hdd/movie" -p --comprehensive
+    sudo smv SOURCE DEST [options]
+    sudo smv "/mnt/ssd/movie" "/mnt/hdd/movie" --dry-run
+    sudo smv "/mnt/ssd/movie" "/mnt/hdd/movie" -p --comprehensive
 """
 
 import argparse
+import json
 import logging
 import sys
 
 from smartmove.core import FileMover
-from smartmove.core.report import EXIT_FAILED
+from smartmove.core.report import EXIT_FAILED, MoveReport
 
-# Configure logging
+# Configure logging (stderr; stdout is reserved for actions, summary or JSON)
 logging.basicConfig(
     level=logging.WARNING, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Cross-filesystem file mover with hardlink preservation",
-        epilog="Example: smartmove.py '/mnt/ssd/movie' '/mnt/hdd/movie' --dry-run",
+        epilog="Example: smv '/mnt/ssd/movie' '/mnt/hdd/movie' --dry-run",
     )
     parser.add_argument("source", help="Source file or directory path")
     parser.add_argument("dest", help="Destination file or directory path")
@@ -62,6 +63,11 @@ def main():
         "--no-progress", action="store_true", help="Disable progress display"
     )
     parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print only a JSON report on stdout (warnings and errors go to stderr)",
+    )
+    parser.add_argument(
         "--no-hardlink-scan",
         action="store_true",
         help=(
@@ -84,45 +90,73 @@ def main():
         help="Overwrite existing destination files (directories are never replaced)",
     )
     parser.add_argument("--version", action="version", version="SmartMove 0.3.0")
+    return parser
 
-    args = parser.parse_args()
 
-    # Set logging levels: warnings (e.g. skipped conflicts) are shown by default
+def configure_logging(args, parser) -> None:
+    """Warnings (e.g. skipped conflicts) are shown by default"""
     if args.debug:
         if not args.verbose:
             parser.error("--debug requires --verbose")
-        logging.getLogger().setLevel(logging.DEBUG)
+        level = logging.DEBUG
     elif args.verbose:
-        logging.getLogger().setLevel(logging.INFO)
+        level = logging.INFO
     elif args.quiet:
-        logging.getLogger().setLevel(logging.ERROR)
+        level = logging.ERROR
     else:
-        logging.getLogger().setLevel(logging.WARNING)
+        level = logging.WARNING
+    logging.getLogger().setLevel(level)
 
+
+def run(args) -> MoveReport:
+    """Run the move and return its report; fatal errors are recorded in it"""
+    mover = None
     try:
         mover = FileMover(
             args.source,
             args.dest,
             args.parents,
             args.dry_run,
-            args.quiet,
+            args.quiet or args.json,
             args.comprehensive,
-            show_progress=not args.no_progress,
+            show_progress=not (args.no_progress or args.json),
             no_hardlink_scan=args.no_hardlink_scan,
             source_scope=args.source_scope,
             force=args.force,
         )
-        success = mover.move()
-
-        if not success:
-            exit_code = mover.report.exit_code or EXIT_FAILED
-            if exit_code == EXIT_FAILED:
-                logger.error("Operation failed")
-            sys.exit(exit_code)
-
+        if not mover.move() and not mover.report.exit_code:
+            mover.report.error = "Operation failed"
+        return mover.report
     except Exception as e:
         logger.error(f"Fatal error: {e}")
-        sys.exit(1)
+        report = (
+            mover.report
+            if mover is not None
+            else MoveReport(
+                source=args.source, destination=args.dest, dry_run=args.dry_run
+            )
+        )
+        report.error = str(e)
+        return report
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+    configure_logging(args, parser)
+
+    report = run(args)
+
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    elif not args.quiet:
+        print(report.summary_line())
+
+    exit_code = report.exit_code
+    if exit_code == EXIT_FAILED:
+        logger.error("Operation failed")
+    if exit_code:
+        sys.exit(exit_code)
 
 
 if __name__ == "__main__":

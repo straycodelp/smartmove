@@ -73,6 +73,22 @@ class TestDirectories:
         assert (dst_base / "nothing").is_dir()
         assert not src.exists()
 
+    def test_metadata_of_directory_created_early_for_a_hardlink(self, cross_fs):
+        """A link in a not-yet-walked subdir creates its parent ahead of the walk"""
+        src_base, dst_base = cross_fs
+        src = src_base / "tree"
+        (src / "zsub").mkdir(parents=True)
+        (src / "a.txt").write_text("shared")  # processed before zsub/ is walked
+        os.link(src / "a.txt", src / "zsub" / "link.txt")
+        os.chmod(src / "zsub", 0o750)
+        os.utime(src / "zsub", ns=(PAST_MTIME_NS, PAST_MTIME_NS))
+
+        assert move(src, dst_base / "tree") is True
+
+        zsub = (dst_base / "tree" / "zsub").stat()
+        assert stat.S_IMODE(zsub.st_mode) == 0o750
+        assert zsub.st_mtime_ns == PAST_MTIME_NS
+
     def test_directory_mode_and_mtime_preserved(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "meta"

@@ -48,6 +48,7 @@ sudo smv "/mnt/mergefs/dataset" "/mnt/archive" --comprehensive --verbose
 - `--source-scope` - Only consider hardlinks inside the source directory (never scans the filesystem)
 - `--no-hardlink-scan` - Never scan the filesystem for hardlinks outside the source (use on slow/incompatible filesystems like NTFS); links inside the source are still preserved
 - `-f, --force` - Overwrite existing destination files (directories are never replaced)
+- `--json` - Print only a JSON report on stdout (warnings and errors still go to stderr)
 - `--version` - Show version information
 
 ## Progress Display
@@ -106,6 +107,38 @@ WARNING - Destination exists, skipped: /mnt/hdd/movie/file.mkv (use --force to o
 Use `--force` to overwrite files. A directory is never replaced by a file (or vice
 versa), even with `--force`. Moving into an existing directory merges the trees on
 cross-filesystem moves; on the same filesystem it is skipped for now.
+
+### Summary and JSON report
+
+Every run ends with a one-line summary (omitted with `--quiet`):
+
+```
+Moved 4500 entries, 13.7 MiB copied, 500 hardlink groups; 0 skipped, 0 failed
+```
+
+With `--json`, stdout contains only a JSON document, for scripts and monitoring:
+
+```json
+{
+  "status": "partial",
+  "exit_code": 2,
+  "source": "/mnt/ssd/movie",
+  "destination": "/mnt/hdd/movie",
+  "dry_run": false,
+  "method": "copy",
+  "entries_moved": 41,
+  "bytes_copied": 7340032,
+  "hardlink_groups": 3,
+  "directories_created": 5,
+  "skipped": [{"path": "/mnt/hdd/movie/a.mkv", "reason": "Destination exists"}],
+  "failed": [],
+  "error": null
+}
+```
+
+`status` is `ok`, `partial` (only skipped conflicts), `failed` or `error` (the move
+could not start). `method` is `rename` for same-filesystem moves, where the whole
+tree is renamed in one step and `entries_moved` is 1.
 
 ### Exit status
 
