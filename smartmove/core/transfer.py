@@ -47,9 +47,17 @@ def temp_path_in(directory: Path) -> Path:
 def check_destination(dest: Path, force: bool) -> None:
     """Raise DestinationConflict if dest must not be (re)placed"""
     ancestor = dest.parent
-    while not os.path.lexists(ancestor) and ancestor.parent != ancestor:
-        ancestor = ancestor.parent
-    if not ancestor.is_dir():
+    while True:
+        try:
+            # One syscall in the common case (parent exists and is a directory)
+            ancestor_is_dir = stat.S_ISDIR(os.stat(ancestor).st_mode)
+            break
+        except (FileNotFoundError, NotADirectoryError):
+            if os.path.lexists(ancestor) or ancestor.parent == ancestor:
+                ancestor_is_dir = False  # e.g. a dangling symlink, or a file
+                break
+            ancestor = ancestor.parent
+    if not ancestor_is_dir:
         raise DestinationConflict(
             ancestor, "Destination parent is not a directory", False
         )

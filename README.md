@@ -7,7 +7,7 @@ Cross-filesystem file mover with hardlink preservation. Moves files and director
 - **Dual hardlink preservation** - solves cross-scope and cross-filesystem hardlink breakage
 - **Progress reporting** with Unicode/ASCII fallback, rate display, and ETA
 - **Automatic detection** of same vs cross-filesystem moves
-- **Memory-indexed scanning** using `find -xdev` for fast hardlink detection
+- **Single-pass scanning**: a filesystem-wide `find -xdev` runs only when some hardlink lives outside the moved directory
 - **Dry-run mode** for safe preview of operations
 - **Unix-style interface** similar to `mv` command
 - **Proper ownership** and permission preservation
@@ -45,8 +45,8 @@ sudo smv "/mnt/mergefs/dataset" "/mnt/archive" --comprehensive --verbose
 - `--debug` - Enable debug logging (requires --verbose)
 - `-q, --quiet` - Suppress output except errors
 - `--no-progress` - Disable progress display
-- `--source-scope` - Limit hardlink scan to source directory (faster, misses cross-scope hardlinks)
-- `--no-hardlink-scan` - Skip hardlink detection entirely (use on slow/incompatible filesystems like NTFS)
+- `--source-scope` - Only consider hardlinks inside the source directory (never scans the filesystem)
+- `--no-hardlink-scan` - Never scan the filesystem for hardlinks outside the source (use on slow/incompatible filesystems like NTFS); links inside the source are still preserved
 - `-f, --force` - Overwrite existing destination files (directories are never replaced)
 - `--version` - Show version information
 
@@ -162,15 +162,21 @@ SmartMove automatically detects the source filesystem type before scanning:
 
 ### Scanning Modes
 
-**Default (optimized):** Fast scanning within source mount boundaries using `find -xdev`
-- Optimal for typical single-drive to single-drive moves
-- Uses `find -xdev` for performance  
-- Covers 90%+ of use cases
+SmartMove first walks the source once. A file's link count (`st_nlink`) is the exact
+number of its hardlinks on that filesystem, so when every link of a file is found
+inside the source, no filesystem-wide scan is needed. A scan only runs when some
+hardlinked file also has links **outside** the moved directory.
 
-**Comprehensive (`--comprehensive`):** Scans all mounted filesystems
-- Required for complex storage setups (e.g., MergerFS pools)
-- Finds hardlinks across multiple drives/storage devices
-- Slower but complete detection
+**Default:** when needed, scans the source filesystem with `find -xdev`
+- Optimal for typical single-drive to single-drive moves
+
+**Comprehensive (`--comprehensive`):** when needed, scans from the source mount
+point across nested mounts
+- For complex storage setups (e.g., MergerFS pools)
+
+**`--source-scope` / `--no-hardlink-scan`:** never scan the filesystem
+- Links inside the moved directory are still preserved
+- Links outside it stay where they are (the data stays there too)
 
 ### MergerFS Compatibility
 SmartMove operates on underlying filesystems. File timestamps may change which version MergerFS displays, but hardlink preservation remains intact. Use `--comprehensive` for complex storage pools or multi-drive setups.

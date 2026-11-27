@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,79 @@ InodeKey = tuple[int, int]
 
 def inode_key(st: os.stat_result) -> InodeKey:
     return (st.st_dev, st.st_ino)
+
+
+@dataclass
+class SourceScan:
+    """Everything learned from one pass over the source tree.
+
+    ``groups`` lists, for every hardlinked regular file, the paths found
+    inside the source. Because st_nlink is the exact number of links on the
+    filesystem and hardlinks never cross filesystems, a group whose size
+    equals st_nlink is provably complete: no filesystem-wide scan is needed.
+    """
+
+    entries: int = 0  # non-directory entries, for progress reporting
+    total_bytes: int = 0  # regular file data, each inode counted once
+    groups: dict[InodeKey, list[Path]] = field(default_factory=dict)
+    nlinks: dict[InodeKey, int] = field(default_factory=dict)
+
+    def is_complete(self, key: InodeKey) -> bool:
+        return len(self.groups.get(key, ())) >= self.nlinks.get(key, 1)
+
+    @property
+    def incomplete_groups(self) -> int:
+        return sum(1 for key in self.nlinks if not self.is_complete(key))
+
+    def _add(self, path: Path, st: os.stat_result, seen: set) -> None:
+        self.entries += 1
+        if not stat.S_ISREG(st.st_mode):
+            return
+        key = inode_key(st)
+        if key not in seen:
+            seen.add(key)
+            self.total_bytes += st.st_size
+        if st.st_nlink > 1:
+            self.groups.setdefault(key, []).append(path)
+            self.nlinks[key] = st.st_nlink
+
+
+def scan_source(source: Path) -> SourceScan:
+    """Single lstat-based pass over source (symlinks are never followed).
+
+    An unreadable source raises OSError; unreadable subdirectories are skipped
+    here and reported by the move itself.
+    """
+    scan = SourceScan()
+    seen: set = set()
+    st = os.lstat(source)
+    if not stat.S_ISDIR(st.st_mode):
+        scan._add(source, st, seen)
+        return scan
+
+    pending = [str(source)]
+    first = True
+    while pending:
+        directory = pending.pop()
+        try:
+            iterator = os.scandir(directory)
+        except OSError:
+            if first:
+                raise
+            continue
+        first = False
+        with iterator:
+            for entry in iterator:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                    else:
+                        scan._add(
+                            Path(entry.path), entry.stat(follow_symlinks=False), seen
+                        )
+                except OSError as e:
+                    logger.debug(f"Cannot stat {entry.path}: {e}")
+    return scan
 
 
 def find_mount_point(path: os.PathLike | str) -> Path:

@@ -1,0 +1,66 @@
+"""Unit tests for transfer primitives (real files, no mocks)."""
+
+import os
+
+import pytest
+
+from smartmove.core.transfer import DestinationConflict, check_destination, commit
+
+
+def test_missing_destination_with_existing_parent_is_fine(tmp_path):
+    check_destination(tmp_path / "new.txt", force=False)
+
+
+def test_missing_parents_are_fine_if_an_ancestor_is_a_directory(tmp_path):
+    check_destination(tmp_path / "a" / "b" / "new.txt", force=False)
+
+
+def test_existing_file_is_a_forceable_conflict(tmp_path):
+    (tmp_path / "f").write_text("x")
+    with pytest.raises(DestinationConflict) as exc:
+        check_destination(tmp_path / "f", force=False)
+    assert exc.value.forceable
+    check_destination(tmp_path / "f", force=True)
+
+
+def test_directory_is_never_replaced(tmp_path):
+    (tmp_path / "d").mkdir()
+    with pytest.raises(DestinationConflict) as exc:
+        check_destination(tmp_path / "d", force=True)
+    assert not exc.value.forceable
+
+
+def test_ancestor_that_is_a_file_is_a_conflict(tmp_path):
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(DestinationConflict) as exc:
+        check_destination(tmp_path / "file" / "sub" / "new.txt", force=True)
+    assert exc.value.path == tmp_path / "file"
+    assert not exc.value.forceable
+
+
+def test_parent_that_is_a_dangling_symlink_is_a_conflict(tmp_path):
+    os.symlink("nowhere", tmp_path / "dangling")
+    with pytest.raises(DestinationConflict) as exc:
+        check_destination(tmp_path / "dangling" / "new.txt", force=True)
+    assert exc.value.path == tmp_path / "dangling"
+
+
+def test_parent_symlink_to_directory_is_followed(tmp_path):
+    (tmp_path / "real").mkdir()
+    os.symlink("real", tmp_path / "alias")
+    check_destination(tmp_path / "alias" / "new.txt", force=False)
+
+
+def test_commit_never_clobbers_without_force(tmp_path):
+    temp = tmp_path / "temp"
+    temp.write_text("new")
+    final = tmp_path / "final"
+    final.write_text("old")
+
+    with pytest.raises(DestinationConflict):
+        commit(temp, final, force=False)
+    assert final.read_text() == "old"
+
+    assert commit(temp, final, force=True) is True
+    assert final.read_text() == "new"
+    assert [p.name for p in tmp_path.iterdir() if ".smartmove" in p.name] == []

@@ -19,7 +19,6 @@ import os
 import shutil
 import signal
 import stat
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -107,6 +106,7 @@ class CrossFilesystemMover:
 
         self._register_cleanup_handlers()
         self._validate_permissions()
+        self.source_scan = self._scan_source()
         self._validate_space()
 
         logger.debug(
@@ -161,24 +161,18 @@ class CrossFilesystemMover:
         if not os.access(dest_check, os.W_OK):
             raise PermissionError(f"Cannot write to destination: {dest_check}")
 
-    def _validate_space(self):
-        """Check available disk space using cached destination mount point"""
-        source_size = 0
+    def _scan_source(self):
+        """One pass over the source: size, entry count and inner hardlinks"""
         try:
-            if not self.source_path.is_dir() or self.source_path.is_symlink():
-                source_size = os.lstat(self.source_path).st_size
-            else:
-                # Unreadable directories are reported by the move walk itself
-                for root, _dirs, files in os.walk(self.source_path):
-                    for name in files:
-                        st = os.lstat(os.path.join(root, name))
-                        if stat.S_ISREG(st.st_mode):
-                            source_size += st.st_size
+            return scanner.scan_source(self.source_path)
         except OSError as e:
             raise RuntimeError(
                 f"Cannot calculate source size for space validation: {e}"
             )
 
+    def _validate_space(self):
+        """Check available disk space; hardlinked data is counted once"""
+        source_size = self.source_scan.total_bytes
         try:
             dest_free = shutil.disk_usage(self.dest_root).free
         except OSError as e:
@@ -212,8 +206,12 @@ class CrossFilesystemMover:
             return
         self.hardlink_index = {}
 
-        if self.no_hardlink_scan:
-            logger.info("Hardlink scan disabled via --no-hardlink-scan")
+        if self.no_hardlink_scan or self.source_scope:
+            option = "--no-hardlink-scan" if self.no_hardlink_scan else "--source-scope"
+            logger.info(
+                f"Filesystem-wide hardlink scan disabled via {option}: only links "
+                "inside the source are preserved"
+            )
             self._index_covers_all_devices = True
             return
 
@@ -227,13 +225,6 @@ class CrossFilesystemMover:
                 "across all filesystems"
             )
             root, cross_mounts = self.source_root, True
-            self._index_covers_all_devices = True
-        elif self.source_scope:
-            logger.info(
-                "Using source-scope scan - only detects hardlinks within source "
-                "directory"
-            )
-            root, cross_mounts = self.source_path, True
             self._index_covers_all_devices = True
         else:
             logger.debug("Using source-filesystem-only scan for optimal performance")
@@ -289,11 +280,15 @@ class CrossFilesystemMover:
         if st.st_nlink <= 1 or not stat.S_ISREG(st.st_mode):
             return [file_path]
 
-        self._ensure_device_indexed(file_path, st)
         key = scanner.inode_key(st)
+        candidates = list(self.source_scan.groups.get(key, []))
+        if len(candidates) < st.st_nlink:
+            # Some links live outside the source: only a filesystem scan finds them
+            self._ensure_device_indexed(file_path, st)
+            candidates += self.hardlink_index.get(key, [])
         verified = [file_path]
-        for candidate in self.hardlink_index.get(key, []):
-            if candidate != file_path and self._has_inode_key(candidate, key):
+        for candidate in candidates:
+            if candidate not in verified and self._has_inode_key(candidate, key):
                 verified.append(candidate)
         if len(verified) > 1:
             logger.debug(f"Found {len(verified)} hardlinks for inode {key}")
@@ -394,9 +389,12 @@ class CrossFilesystemMover:
     def _materialise_and_commit(self, pairs, st, materialise, committed):
         """One copy per destination filesystem; links within each filesystem"""
         source = pairs[0][0]
-        by_device = {}
-        for _, dest in pairs:
-            by_device.setdefault(os.stat(dest.parent).st_dev, []).append(dest)
+        if len(pairs) == 1:
+            by_device = {None: [pairs[0][1]]}  # common case: no stat needed
+        else:
+            by_device = {}
+            for _, dest in pairs:
+                by_device.setdefault(os.stat(dest.parent).st_dev, []).append(dest)
         if len(by_device) > 1:
             logger.warning(
                 f"Hardlinks of {source} span {len(by_device)} destination "
@@ -576,11 +574,12 @@ class CrossFilesystemMover:
             real_dirs = [d for d in dirs if not (root_path / d).is_symlink()]
             entries = files + [d for d in dirs if d not in real_dirs]
             dirs[:] = real_dirs
+            dest_dir = self.dest_path / root_path.relative_to(self.source_path)
             for name in entries:
                 source = root_path / name
                 if source in self.handled_paths or not os.path.lexists(source):
                     continue
-                dest = self.dest_path / source.relative_to(self.source_path)
+                dest = dest_dir / name
                 if self.move_entry(source, dest):
                     files_processed += 1
                 progress.update()
@@ -656,16 +655,5 @@ class CrossFilesystemMover:
                 logger.debug(f"Directory cleanup issue: {e}")
 
     def _get_total_file_count(self):
-        """Count non-directory entries for progress reporting"""
-        if not self.source_path.is_dir() or self.source_path.is_symlink():
-            return 1
-        try:
-            result = subprocess.run(
-                ["find", str(self.source_path), "-not", "-type", "d", "-print0"],
-                capture_output=True,
-                timeout=30,
-                check=True,
-            )
-            return len([f for f in result.stdout.split(b"\0") if f.strip()])
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
-            return sum(len(files) for _root, _dirs, files in os.walk(self.source_path))
+        """Non-directory entries, counted during the initial source scan"""
+        return self.source_scan.entries

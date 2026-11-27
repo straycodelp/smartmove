@@ -304,11 +304,11 @@ class TestCrossFilesystemMover(unittest.TestCase):
                 self.assertTrue(mover.report.failed)
 
     def test_space_validation_calculation_failure(self):
-        """Test space validation when source size calculation fails"""
+        """Test space validation when the source cannot be scanned"""
         large_dir = self.source_dir / "large"
         large_dir.mkdir()
 
-        with patch("os.walk", side_effect=PermissionError("Access denied")):
+        with patch("os.scandir", side_effect=PermissionError("Access denied")):
             with self.assertRaises(RuntimeError) as context:
                 CrossFilesystemMover(
                     self.source_dir,
@@ -395,8 +395,8 @@ class TestCrossFilesystemMover(unittest.TestCase):
             mock_run.assert_not_called()
         self.assertEqual(mover.hardlink_index, {})
 
-    def test_source_scope_uses_source_path(self):
-        """Test that --source-scope passes source_path (not source_root) to find"""
+    def test_source_scope_runs_no_filesystem_scan(self):
+        """--source-scope relies on the initial source pass only: no find"""
         mover = CrossFilesystemMover(
             self.source_dir,
             self.dest_dir,
@@ -405,21 +405,10 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dir_manager=DirectoryManager(),
             source_scope=True,
         )
-        mock_result = MagicMock()
-        mock_result.stdout = b""
-        with patch("subprocess.run", return_value=mock_result) as mock_run:
-            with patch.object(mover, "_detect_filesystem_type", return_value="ext4"):
-                mover._build_hardlink_index()
-        call_args = mock_run.call_args[0][0]
-        self.assertIn(str(self.source_dir), call_args)
-        self.assertNotIn(
-            str(mover.source_root),
-            (
-                call_args[: call_args.index(str(self.source_dir))]
-                if str(mover.source_root) != str(self.source_dir)
-                else []
-            ),
-        )
+        with patch("subprocess.run") as mock_run:
+            mover._build_hardlink_index()
+            mock_run.assert_not_called()
+        self.assertEqual(mover.hardlink_index, {})
 
     def test_fs_no_hardlinks_skips_scan(self):
         """Test that filesystems without hardlink support skip scan automatically"""
@@ -729,22 +718,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
 
         count = mover._get_total_file_count()
         self.assertEqual(count, 5)
-
-    def test_get_total_file_count_subprocess_fallback(self):
-        """Test _get_total_file_count fallback on subprocess failure"""
-        test_dir = self.temp_dir / "fallback_test"
-        test_dir.mkdir()
-        (test_dir / "file.txt").write_text("content")
-
-        mover = CrossFilesystemMover(
-            test_dir, self.temp_dir / "dest", dry_run=True, quiet=True, dir_manager=None
-        )
-
-        with patch(
-            "subprocess.run", side_effect=subprocess.CalledProcessError(1, "find")
-        ):
-            count = mover._get_total_file_count()
-            self.assertEqual(count, 1)  # Should fall back to rglob
 
     def test_progress_reporter_unicode_detection_exception(self):
         """Test Unicode detection exception handling"""

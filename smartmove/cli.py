@@ -64,12 +64,18 @@ def main():
     parser.add_argument(
         "--no-hardlink-scan",
         action="store_true",
-        help="Skip hardlink detection (use on slow/incompatible filesystems like NTFS)",
+        help=(
+            "Never scan the filesystem for hardlinks outside the source (use on "
+            "slow filesystems like NTFS); links inside the source are kept"
+        ),
     )
     parser.add_argument(
         "--source-scope",
         action="store_true",
-        help="Limit hardlink scan to source directory only (faster, misses cross-scope hardlinks)",
+        help=(
+            "Only consider hardlinks inside the source directory "
+            "(links elsewhere stay in place)"
+        ),
     )
     parser.add_argument(
         "-f",
