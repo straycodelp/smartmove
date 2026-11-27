@@ -33,7 +33,7 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/LeonardoPuccio/smartmove"
+Homepage = "https://github.com/straycodelp/smartmove"
 
 [project.scripts]
 smv = "smartmove.cli:main"

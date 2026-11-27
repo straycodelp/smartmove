@@ -12,11 +12,13 @@ Cross-filesystem file mover with hardlink preservation. Moves files and director
 - **Unix-style interface** similar to `mv` command
 - **Proper ownership** and permission preservation
 - **Empty directory cleanup** after successful moves
+- **Never overwrites** existing destination files unless `--force` is given
+- **Symlinks, empty directories and FIFOs** are recreated as-is
 
 ## Installation
 
 ```bash
-pipx install git+https://github.com/LeonardoPuccio/smartmove.git
+pipx install git+https://github.com/straycodelp/smartmove.git
 sudo ln -sf ~/.local/bin/smv /usr/local/bin/smv
 ```
 
@@ -45,6 +47,7 @@ sudo smv "/mnt/mergefs/dataset" "/mnt/archive" --comprehensive --verbose
 - `--no-progress` - Disable progress display
 - `--source-scope` - Limit hardlink scan to source directory (faster, misses cross-scope hardlinks)
 - `--no-hardlink-scan` - Skip hardlink detection entirely (use on slow/incompatible filesystems like NTFS)
+- `-f, --force` - Overwrite existing destination files (directories are never replaced)
 - `--version` - Show version information
 
 ## Progress Display
@@ -65,27 +68,78 @@ Progress respects verbosity settings:
 - `--verbose --no-progress`: Detailed logs only
 - `--quiet`: Silent operation
 
+## Safety Guarantees
+
+SmartMove deletes the source only when it is sure the destination is complete:
+
+1. Each file is copied under a temporary name and ownership and permissions are
+   applied (owner first, so setuid/setgid bits survive).
+2. The copy is verified: its size must match, and the source must not have changed
+   while it was being copied.
+3. The file gets its final name, without ever replacing an existing file.
+4. Every 1,000 entries (or 512 MiB), the destination filesystem is flushed to disk
+   with `syncfs`. Only after a successful flush are the sources of that batch removed.
+
+If any step fails, the source is left untouched and no partial file remains at the
+destination. Hardlink groups are all-or-nothing: either every link is recreated or
+none is. If the move is interrupted (Ctrl+C, `kill`), every file still exists intact
+at the source, at the destination, or at both; re-running reports the duplicates as
+conflicts instead of overwriting them.
+
+Writeback errors are reported by `syncfs` on Linux 5.8 and later; on older kernels a
+disk error during the flush may go unnoticed.
+
+Symlinks, FIFOs and (as root) character and block devices are recreated as-is.
+Sockets are reported and left in place. When hardlinks would land on different
+filesystems at the destination (e.g. a mount point inside the destination tree), one
+copy is made per filesystem and links are kept within each, with a warning.
+
+### Existing destinations
+
+Existing files at the destination are **never overwritten by default**. SmartMove
+logs a warning, leaves the source in place and continues with everything else:
+
+```
+WARNING - Destination exists, skipped: /mnt/hdd/movie/file.mkv (use --force to overwrite)
+```
+
+Use `--force` to overwrite files. A directory is never replaced by a file (or vice
+versa), even with `--force`. Moving into an existing directory merges the trees on
+cross-filesystem moves; on the same filesystem it is skipped for now.
+
+### Exit status
+
+| Code | Meaning |
+|------|---------|
+| `0` | Everything was moved |
+| `1` | Errors occurred; the affected items were left at the source |
+| `2` | Some items were skipped because of destination conflicts; nothing failed |
+
 ## Why SmartMove?
 
 SmartMove solves **two critical hardlink problems** that standard tools can't handle:
 
-### Problem 1: Cross-Scope Hardlinks (Same Filesystem)
+### Problem 1: Cross-Scope Hardlinks
 ```bash
-# Setup: hardlinks span directories
-mkdir -p /tmp/source/{downloads,media} /tmp/dest
-echo "content" > /tmp/source/downloads/file.txt
-ln /tmp/source/downloads/file.txt /tmp/source/media/hardlink.txt
-stat -c "Links: %h" /tmp/source/downloads/file.txt  # Shows: Links: 2
+# Setup on the SSD: hardlinks span directories (e.g. downloads + media library)
+mkdir -p /mnt/ssd/data/{downloads,media}
+echo "content" > /mnt/ssd/data/downloads/file.txt
+ln /mnt/ssd/data/downloads/file.txt /mnt/ssd/data/media/hardlink.txt
+stat -c "Links: %h" /mnt/ssd/data/downloads/file.txt  # Shows: Links: 2
 
-# rsync only moves specified directory, breaks hardlinks
-rsync -aH /tmp/source/media/ /tmp/dest/media/
-stat -c "Links: %h" /tmp/dest/media/hardlink.txt     # Shows: Links: 1 (broken!)
-# Original file orphaned in /tmp/source/downloads/
+# rsync only transfers the given directory, so the relationship is lost
+rsync -aH /mnt/ssd/data/media/ /mnt/hdd/data/media/
+stat -c "Links: %h" /mnt/hdd/data/media/hardlink.txt   # Shows: Links: 1 (broken!)
 
-# SmartMove scans entire filesystem, preserves all hardlinks
-sudo smv /tmp/source/media /tmp/dest/media
-stat -c "Links: %h" /tmp/dest/downloads/file.txt     # Shows: Links: 2 (preserved!)
+# SmartMove also finds the link outside the moved directory
+sudo smv /mnt/ssd/data/media /mnt/hdd/data/media -p
+stat -c "Links: %h" /mnt/hdd/data/downloads/file.txt   # Shows: Links: 2 (preserved!)
 ```
+
+Note that the link outside the moved directory (`downloads/file.txt`) is moved too:
+it is recreated at the same path relative to the destination filesystem and removed
+from the source. Use `--source-scope` if you only want links inside the moved
+directory to be considered.
 
 ### Problem 2: Cross-Filesystem Hardlinks
 ```bash
