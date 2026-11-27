@@ -105,8 +105,10 @@ WARNING - Destination exists, skipped: /mnt/hdd/movie/file.mkv (use --force to o
 ```
 
 Use `--force` to overwrite files. A directory is never replaced by a file (or vice
-versa), even with `--force`. Moving into an existing directory merges the trees on
-cross-filesystem moves; on the same filesystem it is skipped for now.
+versa), even with `--force`. Moving into an existing directory merges the two trees.
+On the same filesystem the merge uses `rename` only: subdirectories missing at the
+destination are moved in one step, existing ones are merged entry by entry, and no
+data is ever copied.
 
 ### Summary and JSON report
 
@@ -137,8 +139,9 @@ With `--json`, stdout contains only a JSON document, for scripts and monitoring:
 ```
 
 `status` is `ok`, `partial` (only skipped conflicts), `failed` or `error` (the move
-could not start). `method` is `rename` for same-filesystem moves, where the whole
-tree is renamed in one step and `entries_moved` is 1.
+could not start). `method` is `rename` for same-filesystem moves, where
+`entries_moved` counts rename operations (a whole directory renamed at once counts
+as one).
 
 ### Exit status
 

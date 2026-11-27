@@ -193,6 +193,29 @@ def commit(temp: Path, final: Path, force: bool) -> bool:
     return True
 
 
+def rename_no_clobber(source: Path, dest: Path, is_dir: bool) -> None:
+    """Move within one filesystem without replacing an existing destination.
+
+    Raises FileExistsError if dest exists. For non-directories link(2) +
+    unlink(2) makes the check atomic; rename(2) of a directory refuses to
+    replace a non-empty one.
+    """
+    if is_dir:
+        if os.path.lexists(dest):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
+        os.rename(source, dest)
+        return
+    try:
+        os.link(source, dest, follow_symlinks=False)
+    except PermissionError:
+        # fs.protected_hardlinks may forbid linking files owned by someone else
+        if os.path.lexists(dest):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
+        os.rename(source, dest)
+        return
+    os.unlink(source)
+
+
 def remove_quietly(path: Path) -> None:
     try:
         os.unlink(path)

@@ -14,8 +14,9 @@ from datetime import datetime
 from pathlib import Path
 
 from smartmove.core.filesystem import CrossFilesystemMover
+from smartmove.core.merge import SameFilesystemMerge
 from smartmove.core.report import MoveReport
-from smartmove.core.transfer import DestinationConflict
+from smartmove.core.transfer import DestinationConflict, rename_no_clobber
 from smartmove.utils import DirectoryManager
 
 logger = logging.getLogger(__name__)
@@ -117,13 +118,6 @@ class FileMover:
             dest_st = os.lstat(self.dest_path)
         except FileNotFoundError:
             return None
-        if self._source_is_directory() and stat.S_ISDIR(dest_st.st_mode):
-            return DestinationConflict(
-                self.dest_path,
-                "Destination directory exists (merging on the same filesystem "
-                "is not supported yet)",
-                False,
-            )
         if self._source_is_directory() or stat.S_ISDIR(dest_st.st_mode):
             return DestinationConflict(
                 self.dest_path,
@@ -134,8 +128,24 @@ class FileMover:
             return DestinationConflict(self.dest_path, "Destination exists", True)
         return None
 
+    def _dest_is_existing_directory(self):
+        try:
+            return stat.S_ISDIR(os.lstat(self.dest_path).st_mode)
+        except FileNotFoundError:
+            return False
+
     def _simple_move(self):
         """Same-filesystem move via rename(2): hardlinks stay intact"""
+        if self._source_is_directory() and self._dest_is_existing_directory():
+            self.report.method = "rename"
+            return SameFilesystemMerge(
+                self.source_path,
+                self.dest_path,
+                self.force,
+                self.dry_run,
+                self.report,
+                self._print_action,
+            ).run()
         conflict = self._same_fs_conflict()
         if conflict is not None:
             return self._skip(conflict)
@@ -165,19 +175,10 @@ class FileMover:
     def _rename_no_clobber(self):
         if self.force and os.path.lexists(self.dest_path):
             os.replace(self.source_path, self.dest_path)
-        elif self._source_is_directory():
-            # rename(2) refuses to replace a non-empty directory
-            os.rename(self.source_path, self.dest_path)
         else:
-            # link(2) fails atomically if the destination appeared meanwhile
-            try:
-                os.link(self.source_path, self.dest_path, follow_symlinks=False)
-            except PermissionError:
-                if os.path.lexists(self.dest_path):
-                    raise FileExistsError(self.dest_path)
-                os.rename(self.source_path, self.dest_path)
-                return
-            os.unlink(self.source_path)
+            rename_no_clobber(
+                self.source_path, self.dest_path, self._source_is_directory()
+            )
 
     def _cross_filesystem_move(self):
         cross_mover = CrossFilesystemMover(

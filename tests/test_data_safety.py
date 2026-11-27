@@ -605,14 +605,116 @@ class TestConflictsSameFilesystem:
         assert (tmp_path / "dst.txt").read_text() == "new"
         assert not (tmp_path / "src.txt").exists()
 
-    def test_existing_directory_is_not_nested(self, tmp_path):
+    def test_existing_directory_is_merged_not_nested(self, tmp_path):
         (tmp_path / "src" / "photos").mkdir(parents=True)
         (tmp_path / "src" / "photos" / "p.jpg").write_text("new")
         (tmp_path / "dst" / "photos").mkdir(parents=True)
         (tmp_path / "dst" / "photos" / "old.jpg").write_text("old")
 
-        assert move(tmp_path / "src" / "photos", tmp_path / "dst") is False
+        assert move(tmp_path / "src" / "photos", tmp_path / "dst") is True
 
         assert not (tmp_path / "dst" / "photos" / "photos").exists()
-        assert (tmp_path / "src" / "photos" / "p.jpg").read_text() == "new"
+        assert (tmp_path / "dst" / "photos" / "p.jpg").read_text() == "new"
         assert (tmp_path / "dst" / "photos" / "old.jpg").read_text() == "old"
+        assert not (tmp_path / "src" / "photos").exists()
+
+
+class TestSameFilesystemMerge:
+    """Moving into an existing directory on the same filesystem merges by rename"""
+
+    @staticmethod
+    def _setup(tmp_path):
+        src = tmp_path / "src" / "photos"
+        (src / "sub").mkdir(parents=True)
+        (src / "fresh" / "deep").mkdir(parents=True)
+        (src / "empty").mkdir()
+        (src / "new.jpg").write_text("new")
+        (src / "sub" / "x.jpg").write_text("x")
+        (src / "fresh" / "deep" / "f.jpg").write_text("f")
+        os.link(src / "new.jpg", src / "sub" / "new_link.jpg")
+        dst = tmp_path / "dst" / "photos"
+        (dst / "sub").mkdir(parents=True)
+        (dst / "old.jpg").write_text("old")
+        (dst / "sub" / "y.jpg").write_text("y")
+        return src, dst
+
+    def test_merge_keeps_both_trees_and_inodes(self, tmp_path):
+        src, dst = self._setup(tmp_path)
+        inode = (src / "new.jpg").stat().st_ino
+
+        assert move(src, dst.parent) is True
+
+        assert (dst / "old.jpg").read_text() == "old"
+        assert (dst / "sub" / "y.jpg").read_text() == "y"
+        assert (dst / "sub" / "x.jpg").read_text() == "x"
+        assert (dst / "fresh" / "deep" / "f.jpg").read_text() == "f"
+        assert (dst / "empty").is_dir()
+        assert (dst / "new.jpg").stat().st_ino == inode, "rename, never copy"
+        assert (dst / "sub" / "new_link.jpg").stat().st_ino == inode
+        assert (dst / "new.jpg").stat().st_nlink == 2
+        assert not src.exists()
+
+    def test_merge_conflict_is_skipped_and_rest_is_merged(self, tmp_path, caplog):
+        src, dst = self._setup(tmp_path)
+        (dst / "sub" / "x.jpg").write_text("existing")
+
+        with caplog.at_level(logging.WARNING):
+            assert move(src, dst.parent) is False
+
+        assert (dst / "sub" / "x.jpg").read_text() == "existing"
+        assert (src / "sub" / "x.jpg").read_text() == "x"
+        assert (dst / "new.jpg").read_text() == "new"
+        assert any("--force" in r.getMessage() for r in caplog.records)
+
+    def test_merge_force_replaces_files(self, tmp_path):
+        src, dst = self._setup(tmp_path)
+        (dst / "sub" / "x.jpg").write_text("existing")
+
+        assert move(src, dst.parent, force=True) is True
+
+        assert (dst / "sub" / "x.jpg").read_text() == "x"
+        assert not src.exists()
+
+    @pytest.mark.parametrize("force", [False, True])
+    def test_merge_never_replaces_directory_with_file(self, tmp_path, force):
+        src, dst = self._setup(tmp_path)
+        (dst / "new.jpg").mkdir()
+
+        assert move(src, dst.parent, force=force) is False
+
+        assert (dst / "new.jpg").is_dir()
+        assert (src / "new.jpg").read_text() == "new"
+
+    def test_merge_moves_symlinks_as_symlinks(self, tmp_path):
+        src, dst = self._setup(tmp_path)
+        os.symlink("new.jpg", src / "alias")
+        os.symlink("nowhere", src / "sub" / "dangling")
+
+        assert move(src, dst.parent) is True
+
+        assert os.readlink(dst / "alias") == "new.jpg"
+        assert os.readlink(dst / "sub" / "dangling") == "nowhere"
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root can read any directory")
+    def test_merge_reports_unreadable_subdirectory(self, tmp_path):
+        src, dst = self._setup(tmp_path)
+        (src / "sub" / "x.jpg").unlink()
+        os.chmod(src / "sub", 0o300)  # writable but not listable
+        try:
+            assert move(src, dst.parent) is False
+        finally:
+            os.chmod(src / "sub", 0o700)
+
+        assert (src / "sub" / "new_link.jpg").exists()
+        assert (dst / "new.jpg").read_text() == "new"
+
+    def test_merge_dry_run_touches_nothing(self, tmp_path, capsys):
+        src, dst = self._setup(tmp_path)
+        before_src = sorted(p.relative_to(src) for p in src.rglob("*"))
+        before_dst = sorted(p.relative_to(dst) for p in dst.rglob("*"))
+
+        assert move(src, dst.parent, dry_run=True) is True
+
+        assert sorted(p.relative_to(src) for p in src.rglob("*")) == before_src
+        assert sorted(p.relative_to(dst) for p in dst.rglob("*")) == before_dst
+        assert "Would move" in capsys.readouterr().out
