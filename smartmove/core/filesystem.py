@@ -136,11 +136,14 @@ class CrossFilesystemMover:
         return f"outside-links={self.outside_links}"
 
     def _cleanup_temp_files(self):
-        """Clean up any temporary files"""
+        """Last attempt at removing temporaries left by a failed or interrupted
+        removal (SAFE-07); one that still cannot be removed is a failure"""
         for temp_file in list(self.temp_files):
-            remove_quietly(temp_file)
-            logger.debug(f"Cleaned up temp file: {temp_file}")
-        self.temp_files.clear()
+            if remove_quietly(temp_file):
+                logger.debug(f"Cleaned up temp file: {temp_file}")
+            else:
+                self._fail(temp_file, "Temporary file could not be removed")
+            self.temp_files.discard(temp_file)
 
     def _track_temp_file(self, temp_file):
         self.temp_files.add(temp_file)
@@ -445,8 +448,8 @@ class CrossFilesystemMover:
                         commit(temp, dest, allowed, suffix, taken=self.ledger)
                     )
             finally:
-                remove_quietly(temp)
-                self._untrack_temp_file(temp)
+                if remove_quietly(temp):  # else retried by _cleanup_temp_files
+                    self._untrack_temp_file(temp)
         return digest
 
     def _plan_in_dry_run(self, pairs, replaceable):
@@ -677,6 +680,7 @@ class CrossFilesystemMover:
             if not self.dry_run:
                 self._flush_pending()
         finally:
+            self._cleanup_temp_files()
             # Flushed (and possibly rolled back) first: a read-only directory
             # mode must not block removing a bad copy
             if not self.dry_run:
@@ -704,6 +708,7 @@ class CrossFilesystemMover:
             if not self.dry_run:
                 self._flush_pending()
         finally:
+            self._cleanup_temp_files()
             # After the flush (a read-only mode must not block a rollback), and
             # also on interruption (created directories must not stay 0700)
             if not self.dry_run:
@@ -785,9 +790,27 @@ class CrossFilesystemMover:
         return True
 
     def _apply_directory_metadata(self):
-        """Apply source directory metadata bottom-up, after all content exists"""
+        """Apply source directory metadata bottom-up, after all content exists.
+
+        Every directory is handled on its own (META-02): an error or an
+        interruption on one is retried once and never stops the others; an
+        interruption is re-raised once all of them are done.
+        """
+        interruption = None
         for dest_dir, source_st in reversed(self._created_dirs):
-            apply_directory_metadata(dest_dir, source_st)
+            try:
+                apply_directory_metadata(dest_dir, source_st)
+                continue
+            except OSError:
+                pass
+            except BaseException as exc:  # e.g. Interrupted: finish first
+                interruption = interruption or exc
+            try:
+                apply_directory_metadata(dest_dir, source_st)
+            except OSError as e:
+                self._fail(dest_dir, f"Could not apply directory metadata: {e}")
+        if interruption is not None:
+            raise interruption
 
     def _log_directory_completion(self, files_processed: int) -> None:
         hardlink_groups = sum(

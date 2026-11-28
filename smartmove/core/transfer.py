@@ -402,13 +402,16 @@ def rename_no_clobber(source: Path, dest: Path, is_dir: bool) -> None:
     os.unlink(source)
 
 
-def remove_quietly(path: Path) -> None:
+def remove_quietly(path: Path) -> bool:
+    """Remove path; True if it is gone (removed or never there)"""
     try:
         os.unlink(path)
     except FileNotFoundError:
         pass
     except OSError as e:
         logger.error(f"Could not remove temporary file {path}: {e}")
+        return False
+    return True
 
 
 def apply_directory_metadata(path: Path, st: os.stat_result) -> None:
