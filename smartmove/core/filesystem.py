@@ -58,7 +58,6 @@ SYNC_BATCH_MAX_ENTRIES = 1000
 SYNC_BATCH_MAX_BYTES = 512 * 1024 * 1024
 
 CREATED_IN_THIS_RUN = "Would overwrite an entry created earlier in this run"
-BACKUP_CREATED_IN_THIS_RUN = "Backup would overwrite an entry created in this run"
 
 
 def normalize_path(path) -> Path:
@@ -467,7 +466,9 @@ class CrossFilesystemMover:
                 for dest in dests:
                     allowed = dest in replaceable
                     suffix = self.policy.backup_suffix if allowed else None
-                    committed.append(commit(temp, dest, allowed, suffix))
+                    committed.append(
+                        commit(temp, dest, allowed, suffix, taken=self.ledger)
+                    )
             finally:
                 remove_quietly(temp)
                 self._untrack_temp_file(temp)
@@ -567,22 +568,11 @@ class CrossFilesystemMover:
                 conflicts.append(DestinationConflict(dest, CREATED_IN_THIS_RUN, False))
                 continue
             existing.append((dest, dest_st))
-            if self.policy.backup:
-                conflict = self._backup_conflict(self.policy.backup_path(dest))
-                if conflict is not None:
-                    conflicts.append(conflict)
         for conflict in conflicts:
             self._skip(conflict)
         if conflicts:
             return None
         return self._apply_policy(pairs, st, existing)
-
-    def _backup_conflict(self, backup):
-        if backup in self.ledger:
-            return DestinationConflict(backup, BACKUP_CREATED_IN_THIS_RUN, False)
-        if backup.is_dir() and not backup.is_symlink():
-            return DestinationConflict(backup, "Backup path is a directory", False)
-        return None
 
     def _apply_policy(self, pairs, st, existing):
         decision = self.policy.decide(st, existing)

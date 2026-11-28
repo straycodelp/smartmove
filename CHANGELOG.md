@@ -78,7 +78,9 @@ are now safer and scripts that relied on the old ones need a flag.
 ### Added
 
 - `-b/--backup` with `-S/--suffix` (default `~`): keep the replaced file; the
-  backup is put back if the replacement fails.
+  backup is put back if the replacement fails. Unlike `mv`, a backup never
+  destroys anything: if `NAME~` is already taken, the first free `NAME.~N~`
+  is used.
 - `-u/--update`: replace only if the source is newer; otherwise leave it in
   place (reported as *up to date*, not as a conflict).
 - `-i/--interactive`: ask before overwriting (no answer means no).

@@ -111,8 +111,6 @@ class SameFilesystemMove:
                 )
             )
             return
-        if self.policy.backup and self._backup_blocked(dst):
-            return
         decision = self.policy.decide(src_st, [(dst, dst_st)])
         if decision is Decision.UP_TO_DATE:
             self.report.up_to_date.append(dst)
@@ -126,20 +124,6 @@ class SameFilesystemMove:
         else:
             self._rename(src, dst, False, replace=True)
 
-    def _backup_blocked(self, dst: Path) -> bool:
-        backup = self.policy.backup_path(dst)
-        if backup in self.ledger:
-            self._skip(
-                DestinationConflict(
-                    backup, "Backup would overwrite an entry created in this run", False
-                )
-            )
-            return True
-        if backup.is_dir() and not backup.is_symlink():
-            self._skip(DestinationConflict(backup, "Backup path is a directory", False))
-            return True
-        return False
-
     def _rename(self, src: Path, dst: Path, is_dir: bool, replace=False) -> None:
         action = f"{src} → {dst}"
         if self.dry_run:
@@ -149,7 +133,9 @@ class SameFilesystemMove:
             return
         try:
             if replace:
-                backup = rename_replacing(src, dst, self.policy.backup_suffix)
+                backup = rename_replacing(
+                    src, dst, self.policy.backup_suffix, taken=self.ledger
+                )
                 if backup is not None:
                     self.report.backups_created += 1
                     self.ledger.record(backup)

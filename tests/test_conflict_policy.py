@@ -66,24 +66,31 @@ class TestBackup:
         assert (dst / "tree" / "b.txt").read_text() == "b"
         assert not src.exists()
 
-    def test_custom_suffix_and_existing_backup_is_replaced(self, layout):
+    def test_custom_suffix_and_existing_backup_is_kept(self, layout):
+        """CONFL-05: an existing backup is never overwritten; numbering is used"""
         src, dst = layout
         _write(dst / "tree" / "a.txt.bak", "older", OLD)
 
         assert move(src, dst, backup=True, backup_suffix=".bak") is True
 
-        assert (dst / "tree" / "a.txt.bak").read_text() == "old"
+        assert (dst / "tree" / "a.txt").read_text() == "new"
+        assert (dst / "tree" / "a.txt.bak").read_text() == "older"
+        assert (dst / "tree" / "a.txt.~1~").read_text() == "old"
 
-    def test_backup_path_that_is_a_directory_is_never_touched(self, layout):
+    def test_backup_name_taken_by_a_directory_uses_the_next_number(self, layout):
+        """CONFL-05: whatever takes NAME~, it is left alone"""
         src, dst = layout
         (dst / "tree" / "a.txt~").mkdir()
         (dst / "tree" / "a.txt~" / "keep").write_text("keep")
+        _write(dst / "tree" / "a.txt.~1~", "first numbered", OLD)
 
-        assert move(src, dst, backup=True) is False
+        assert move(src, dst, backup=True) is True
 
-        assert (dst / "tree" / "a.txt").read_text() == "old"
+        assert (dst / "tree" / "a.txt").read_text() == "new"
         assert (dst / "tree" / "a.txt~" / "keep").read_text() == "keep"
-        assert (src / "a.txt").read_text() == "new"
+        assert (dst / "tree" / "a.txt.~1~").read_text() == "first numbered"
+        assert (dst / "tree" / "a.txt.~2~").read_text() == "old"
+        assert not src.exists()
 
 
 class TestUpdate:

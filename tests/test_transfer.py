@@ -100,15 +100,35 @@ def test_undo_of_new_entry_removes_it(tmp_path):
     assert temp.read_text() == "new"
 
 
-def test_backup_never_replaces_a_directory(tmp_path):
+def test_backup_never_replaces_anything(tmp_path):
+    """CONFL-05: NAME~ taken by a directory -> NAME.~1~; undo restores it"""
     temp = tmp_path / "temp"
     temp.write_text("new")
     final = tmp_path / "final"
     final.write_text("old")
     (tmp_path / "final~").mkdir()
 
-    with pytest.raises(DestinationConflict):
-        commit(temp, final, force=True, backup_suffix="~")
+    committed = commit(temp, final, force=True, backup_suffix="~")
 
-    assert final.read_text() == "old"
+    assert committed.backup == tmp_path / "final.~1~"
+    assert final.read_text() == "new"
     assert (tmp_path / "final~").is_dir()
+    assert (tmp_path / "final.~1~").read_text() == "old"
+
+    assert undo_commit(committed) is True
+    assert final.read_text() == "old"
+    assert not (tmp_path / "final.~1~").exists()
+
+
+def test_backup_skips_names_taken_by_this_run(tmp_path):
+    """CONFL-09: a name created by this run is never used, even if free"""
+    temp = tmp_path / "temp"
+    temp.write_text("new")
+    final = tmp_path / "final"
+    final.write_text("old")
+    taken = {tmp_path / "final~"}
+
+    committed = commit(temp, final, force=True, backup_suffix="~", taken=taken)
+
+    assert committed.backup == tmp_path / "final.~1~"
+    assert not (tmp_path / "final~").exists()

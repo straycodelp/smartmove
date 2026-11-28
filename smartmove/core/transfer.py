@@ -237,18 +237,48 @@ class Committed:
     backup: Optional[Path] = None
 
 
-def take_backup(dest: Path, backup: Path) -> None:
-    """Rename dest to backup (replacing an older backup file, like mv)"""
-    try:
-        if stat.S_ISDIR(os.lstat(backup).st_mode):
-            raise DestinationConflict(backup, "Backup path is a directory", False)
-    except FileNotFoundError:
-        pass
-    os.replace(dest, backup)
+MAX_BACKUP_NUMBER = 10_000
+
+
+def backup_names(dest: Path, suffix: str):
+    """NAME<suffix>, then NAME.~1~, NAME.~2~, ... (GNU numbered style)"""
+    yield dest.with_name(dest.name + suffix)
+    for number in range(1, MAX_BACKUP_NUMBER + 1):
+        yield dest.with_name(f"{dest.name}.~{number}~")
+
+
+def take_backup(dest: Path, suffix: str, taken=None) -> Path:
+    """Move dest aside to the first free backup name and return that name.
+
+    Never replaces anything (CONFL-05): link(2) fails atomically if the name
+    appeared meanwhile, and the next name is tried. `taken` marks names that
+    must not be used although free on disk (entries created in this run are
+    never reused; see CONFL-09).
+    """
+    for candidate in backup_names(dest, suffix):
+        if (taken is not None and candidate in taken) or os.path.lexists(candidate):
+            continue
+        try:
+            os.link(dest, candidate, follow_symlinks=False)
+        except FileExistsError:
+            continue
+        except PermissionError:
+            # fs.protected_hardlinks may forbid linking files owned by others
+            if os.path.lexists(candidate):
+                continue
+            os.rename(dest, candidate)
+            return candidate
+        os.unlink(dest)
+        return candidate
+    raise DestinationConflict(dest, "No free backup name", False)
 
 
 def commit(
-    temp: Path, final: Path, force: bool, backup_suffix: Optional[str] = None
+    temp: Path,
+    final: Path,
+    force: bool,
+    backup_suffix: Optional[str] = None,
+    taken=None,
 ) -> Committed:
     """Give the temp entry its final name.
 
@@ -265,8 +295,7 @@ def commit(
             raise DestinationConflict(final, "Destination exists", True)
     check_destination(final, force=True)
     if backup_suffix:
-        backup = final.with_name(final.name + backup_suffix)
-        take_backup(final, backup)
+        backup = take_backup(final, backup_suffix, taken)
         try:
             os.link(temp, final, follow_symlinks=False)
         except BaseException:
@@ -314,13 +343,14 @@ def undo_commit(committed: Committed) -> bool:
     return True
 
 
-def rename_replacing(source: Path, dest: Path, backup_suffix: Optional[str]):
+def rename_replacing(
+    source: Path, dest: Path, backup_suffix: Optional[str], taken=None
+):
     """Same-filesystem replace of an existing non-directory; returns backup path"""
     if not backup_suffix:
         os.replace(source, dest)
         return None
-    backup = dest.with_name(dest.name + backup_suffix)
-    take_backup(dest, backup)
+    backup = take_backup(dest, backup_suffix, taken)
     try:
         rename_no_clobber(source, dest, is_dir=False)
     except BaseException:

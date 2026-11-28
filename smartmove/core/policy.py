@@ -8,7 +8,8 @@ never negotiable and are handled before the policy is consulted.
 Semantics follow mv(1):
 - default:        skip, with a warning suggesting --force
 - --force:        replace
-- --backup:       rename the existing file to <name><suffix>, then replace
+- --backup:       move the existing file to <name><suffix> (or the first free
+                  <name>.~N~), then replace: a backup never destroys anything
 - --update:       replace only if the source is newer; otherwise the entry is
                   "up to date": it stays at the source and is not a conflict
 - --interactive:  ask; "no" (or no answer) skips
@@ -47,9 +48,6 @@ class ConflictPolicy:
     @property
     def backup_suffix(self) -> Optional[str]:
         return self.suffix if self.backup else None
-
-    def backup_path(self, dest: Path) -> Path:
-        return dest.with_name(dest.name + self.suffix)
 
     def decide(
         self, source_st: os.stat_result, existing: list[tuple[Path, os.stat_result]]
