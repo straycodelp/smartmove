@@ -79,8 +79,13 @@ class RemovedOption(argparse.Action):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = SmvArgumentParser(
+        prog="smv",
         description="Cross-filesystem file mover with hardlink preservation",
-        epilog="Example: smv '/mnt/ssd/movie' '/mnt/hdd/movie' --dry-run",
+        epilog=(
+            "Example: smv /mnt/ssd/movie /mnt/hdd/ --dry-run. Exit status: 0 all "
+            "moved, 1 error, 2 entries skipped, 130/143 interrupted. Full "
+            "behaviour: docs/SPEC.md"
+        ),
     )
     parser.add_argument(
         "paths",
@@ -105,22 +110,24 @@ def build_parser() -> argparse.ArgumentParser:
         "-p",
         "--parents",
         action="store_true",
-        help="Create parent directories as needed",
+        help="Create missing parent directories (or the target directory)",
     )
     parser.add_argument(
-        "--dry-run", action="store_true", help="Preview actions without executing moves"
+        "--dry-run",
+        action="store_true",
+        help="Show what would be done, exactly as a real run, changing nothing",
     )
     parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
-        help="Enable verbose logging (show process information)",
+        help="Informational messages and one line per action (no progress bar)",
     )
     parser.add_argument(
         "--debug", action="store_true", help="Enable debug logging (requires --verbose)"
     )
     parser.add_argument(
-        "-q", "--quiet", action="store_true", help="Suppress output except errors"
+        "-q", "--quiet", action="store_true", help="Errors only, no summary"
     )
     parser.add_argument(
         "--no-progress", action="store_true", help="Disable progress display"
@@ -170,7 +177,10 @@ def build_parser() -> argparse.ArgumentParser:
         "-b",
         "--backup",
         action="store_true",
-        help="Rename existing destination files to NAME~ before overwriting them",
+        help=(
+            "Keep replaced files as NAME~ (or the first free NAME.~N~): a "
+            "backup never destroys anything"
+        ),
     )
     parser.add_argument(
         "-S",

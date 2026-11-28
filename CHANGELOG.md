@@ -11,8 +11,18 @@ This release fixes several cases where SmartMove could **lose or corrupt data**.
 Upgrading is strongly recommended. Read *Behaviour changes* first: some defaults
 are now safer and scripts that relied on the old ones need a flag.
 
+The behaviour is now specified rule by rule in [docs/SPEC.md](docs/SPEC.md), and
+every rule is verified by tests on real filesystems.
+
 ### Behaviour changes (read before upgrading)
 
+- **Hardlinks outside the moved sources are no longer moved by default.**
+  `--outside-links=leave` (new default) leaves them in place, needs no
+  filesystem-wide scan, and lists the affected files in the report. The old
+  behaviour, which moved them under the destination filesystem's root (outside
+  DEST), is `--outside-links=move`.
+- **`--comprehensive`, `--source-scope` and `--no-hardlink-scan` were removed**;
+  using them is an error that says what to use instead.
 - **Existing destination files are no longer overwritten by default.** They are
   skipped with a warning and left at the source. Use `-f/--force` to overwrite,
   or the new `-b`, `-u`, `-i` options. A directory is never replaced by a file
@@ -25,8 +35,11 @@ are now safer and scripts that relied on the old ones need a flag.
 - **Every run prints a one-line summary** at the end (not with `-q`).
 - **Moving into an existing directory on the same filesystem merges** the two
   trees. Previously the source was nested inside (`dest/photos/photos`).
-- `--no-hardlink-scan` now still preserves hardlinks *inside* the moved
-  directory; it only skips the scan for links outside it.
+- **Interrupted runs** (SIGINT, SIGTERM) exit with 130 / 143 and print the
+  summary (JSON status `interrupted`); no further source is started.
+- **Usage errors exit with 1** (argparse used 2, which now means "skipped").
+- **`--dry-run` reports exactly what the real run would do**, including
+  conflicts between several sources, backups and counters.
 - Moving a directory into itself, or a file onto another link of the same
   file, is refused before anything is touched. So are a source given twice and
   a source that lies inside another source of the same call.
@@ -72,10 +85,10 @@ are now safer and scripts that relied on the old ones need a flag.
   a path under the destination filesystem root instead of that source's
   destination.
 - An empty path operand (e.g. `-t ''`) was treated as `/`.
-- Usage errors exited with status 2, which means "skipped conflicts"; they
-  now exit with 1.
 
 ### Added
+
+- `--outside-links {leave,move}` (see Behaviour changes).
 
 - `-b/--backup` with `-S/--suffix` (default `~`): keep the replaced file; the
   backup is put back if the replacement fails. Unlike `mv`, a backup never

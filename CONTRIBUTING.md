@@ -49,6 +49,11 @@ every documented destination state with an independent oracle (`oracle.py`).
 | `test_data_safety.py` | Real cross-filesystem moves (`/dev/shm` → `/tmp`): directories, symlinks, special files, conflicts, failure handling, durability ordering | no |
 | `test_conflict_policy.py` | `--backup`, `--update`, `--interactive` on both the copy and the rename paths | no |
 | `test_verify.py` | `--verify` read-back and corruption handling | no |
+| `test_outside_links.py` | `--outside-links`, removed options | no |
+| `test_dry_run_fidelity.py` | dry run vs real run on identical copies (differential) | no |
+| `test_run_safety.py` | regressions found by review: run ledger, source re-check, rollback | no |
+| `test_spec_coverage.py` | every rule of docs/SPEC.md has a test; options match `--help` | no |
+| `scenarios/` | the scenario matrix and its oracle | no |
 | `test_interruption.py` | SIGINT/SIGTERM mid-move: no file may be lost | no |
 | `test_summary.py`, `test_multiple_sources.py` | CLI output, `--json`, several sources, `-t`/`-T` | no |
 | `test_performance_guards.py` | No filesystem-wide `find` when it cannot find anything | no |
