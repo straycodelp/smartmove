@@ -77,12 +77,14 @@ class TestCrossFilesystemMover(unittest.TestCase):
         self.dest_dir.mkdir()
 
         self.dir_manager = DirectoryManager(dry_run=True)
+        # Most tests here exercise the filesystem-wide scan (LINK-05)
         self.mover = CrossFilesystemMover(
             self.source_dir,
             self.dest_dir,
             dry_run=True,
             quiet=True,
             dir_manager=self.dir_manager,
+            outside_links="move",
         )
 
     def test_mount_point_detection(self):
@@ -371,6 +373,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dry_run=True,
             quiet=True,
             dir_manager=DirectoryManager(),
+            outside_links="move",
         )
 
         # Mock subprocess to timeout
@@ -382,30 +385,15 @@ class TestCrossFilesystemMover(unittest.TestCase):
 
             self.assertIn("Hardlink detection timed out", str(context.exception))
 
-    def test_no_hardlink_scan_skips_find(self):
-        """Test that --no-hardlink-scan skips find entirely"""
+    @pytest.mark.spec("LINK-04")
+    def test_default_leave_mode_never_runs_find(self):
+        """--outside-links=leave (the default) relies on the source pass only"""
         mover = CrossFilesystemMover(
             self.source_dir,
             self.dest_dir,
             dry_run=True,
             quiet=True,
             dir_manager=DirectoryManager(),
-            no_hardlink_scan=True,
-        )
-        with patch("subprocess.run") as mock_run:
-            mover._build_hardlink_index()
-            mock_run.assert_not_called()
-        self.assertEqual(mover.hardlink_index, {})
-
-    def test_source_scope_runs_no_filesystem_scan(self):
-        """--source-scope relies on the initial source pass only: no find"""
-        mover = CrossFilesystemMover(
-            self.source_dir,
-            self.dest_dir,
-            dry_run=True,
-            quiet=True,
-            dir_manager=DirectoryManager(),
-            source_scope=True,
         )
         with patch("subprocess.run") as mock_run:
             mover._build_hardlink_index()
@@ -420,6 +408,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dry_run=True,
             quiet=True,
             dir_manager=DirectoryManager(),
+            outside_links="move",
         )
         with patch.object(mover, "_detect_filesystem_type", return_value="vfat"):
             with patch("subprocess.run") as mock_run:
@@ -435,6 +424,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dry_run=True,
             quiet=True,
             dir_manager=DirectoryManager(),
+            outside_links="move",
         )
         mock_result = MagicMock()
         mock_result.stdout = b""
@@ -529,22 +519,22 @@ class TestCrossFilesystemMover(unittest.TestCase):
         self.assertNotIn("sudo", warning_msg.lower())
         self.assertIn("Could not preserve ownership", warning_msg)
 
-    def test_comprehensive_scan_subprocess_error(self):
-        """Test comprehensive scan with subprocess error"""
+    def test_move_mode_scan_subprocess_error(self):
+        """A failing filesystem scan is an error, never a silent partial index"""
         mover = CrossFilesystemMover(
             self.source_dir,
             self.dest_dir,
             dry_run=True,
             quiet=True,
             dir_manager=DirectoryManager(),
-            comprehensive_scan=True,
+            outside_links="move",
         )
 
         with patch("subprocess.run", side_effect=OSError("Command not found")):
             with self.assertRaises(RuntimeError) as context:
                 mover._build_hardlink_index()
 
-            self.assertIn("comprehensive", str(context.exception))
+            self.assertIn("Hardlink detection failed", str(context.exception))
 
     def test_find_hardlinks_stat_error(self):
         """Test find_hardlinks with stat error"""

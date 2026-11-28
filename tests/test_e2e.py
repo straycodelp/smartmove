@@ -2,7 +2,7 @@
 """
 End-to-End Tests for SmartMove
 
-Tests comprehensive scanning, failure scenarios, and cross-scope hardlink preservation.
+Tests outside-link modes, failure scenarios, and cross-scope hardlink preservation.
 Requires root privileges for loop device creation and filesystem mounting.
 """
 
@@ -14,6 +14,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+
+import pytest
 
 from smartmove.core import CrossFilesystemMover, FileMover
 
@@ -144,72 +146,48 @@ class TestComprehensiveE2E(unittest.TestCase):
             if subprocess.run(["which", tool], capture_output=True).returncode != 0:
                 raise unittest.SkipTest(f"Required tool not found: {tool}")
 
-    def test_comprehensive_flag_behavior(self):
-        """Test comprehensive vs default scanning behavior"""
+    @pytest.mark.spec("LINK-04", "LINK-05")
+    def test_outside_links_leave_and_move_modes(self):
+        """Default leave keeps the outside link in place; move takes it along"""
 
         with RealFilesystemTestSetup() as (fs1_mount, fs2_mount):
-            # Create complex structure with cross-filesystem hardlinks
             source_dir = fs1_mount / "source"
             source_dir.mkdir()
-
-            # Create file in source
             source_file = source_dir / "test_file.txt"
             source_file.write_text("Test content")
-
-            # Create hardlink outside source directory but within same filesystem
             outside_link = fs1_mount / "outside_source.txt"
             os.link(source_file, outside_link)
-
-            # Verify hardlink exists
-            self.assertEqual(source_file.stat().st_ino, outside_link.stat().st_ino)
             self.assertEqual(source_file.stat().st_nlink, 2)
 
-            # Test 1: Default behavior (should not find outside hardlink)
-            dest_dir_default = fs2_mount / "moved_default"
-            mover_default = FileMover(
-                source_dir,
-                dest_dir_default,
-                create_parents=True,
-                dry_run=False,
-                quiet=True,
-                comprehensive_scan=False,
+            # 1. default: the outside link stays, with its data, and is reported
+            leave = FileMover(
+                source_dir, fs2_mount / "moved_leave", create_parents=True, quiet=True
             )
+            self.assertTrue(leave.move())
+            self.assertEqual(outside_link.read_text(), "Test content")
+            self.assertEqual(outside_link.stat().st_nlink, 1)
+            self.assertFalse((fs2_mount / "outside_source.txt").exists())
+            self.assertEqual(leave.report.outside_links, [source_file])
 
-            success = mover_default.move()
-            self.assertTrue(success)
-
-            # Reset for comprehensive test. The default run already mapped the
-            # cross-scope link to fs2/outside_source.txt; remove it, otherwise
-            # the second run (correctly) refuses to overwrite it.
-            (fs2_mount / "outside_source.txt").unlink()
+            # 2. move: the outside link is moved too and stays linked
             source_dir.mkdir()
-            source_file.write_text("Test content")
-            os.link(source_file, outside_link)
-
-            # Test 2: Comprehensive behavior (should find outside hardlink)
-            dest_dir_comprehensive = fs2_mount / "moved_comprehensive"
-            mover_comprehensive = FileMover(
+            os.link(outside_link, source_file)
+            move = FileMover(
                 source_dir,
-                dest_dir_comprehensive,
+                fs2_mount / "moved_move",
                 create_parents=True,
-                dry_run=False,
                 quiet=True,
-                comprehensive_scan=True,
+                outside_links="move",
             )
-
-            success = mover_comprehensive.move()
-            self.assertTrue(success)
-
-            # Verify comprehensive mode moved both files
-            dest_source_file = dest_dir_comprehensive / "test_file.txt"
+            self.assertTrue(move.move())
+            dest_source_file = fs2_mount / "moved_move" / "test_file.txt"
             dest_outside_file = fs2_mount / "outside_source.txt"
-
-            self.assertTrue(dest_outside_file.exists())
             self.assertEqual(
                 dest_source_file.stat().st_ino, dest_outside_file.stat().st_ino
             )
             self.assertEqual(dest_source_file.stat().st_nlink, 2)
             self.assertFalse(outside_link.exists())
+            self.assertEqual(move.report.outside_links, [])
 
     def test_failure_scenarios(self):
         """Test various failure conditions"""
@@ -291,7 +269,7 @@ class TestComprehensiveE2E(unittest.TestCase):
                 create_parents=True,
                 dry_run=False,
                 quiet=True,
-                comprehensive_scan=True,
+                outside_links="move",
             )
 
             success = mover.move()
@@ -366,7 +344,7 @@ class TestComprehensiveE2E(unittest.TestCase):
                 create_parents=True,
                 dry_run=True,
                 quiet=False,
-                comprehensive_scan=True,
+                outside_links="move",
             )
 
             success = mover.move()
@@ -431,7 +409,7 @@ class TestLargeScalePerformance(unittest.TestCase):
                 create_parents=True,
                 dry_run=False,
                 quiet=True,
-                comprehensive_scan=True,
+                outside_links="move",
             )
             success = mover.move()
             move_time = time.time() - move_start
@@ -490,7 +468,7 @@ class TestLargeScalePerformance(unittest.TestCase):
                 fs2_mount / "moved",
                 dry_run=True,  # Skip file operations, test scanning only
                 quiet=True,
-                comprehensive_scan=False,
+                outside_links="move",  # the filesystem-wide scan being benchmarked
             )
 
             # Trigger hardlink index building - this is what we're benchmarking

@@ -73,11 +73,16 @@ class TestCrossScopeReadmeExample:
         return original
 
     @pytest.mark.spec("LINK-05")
-    def test_default_scan_moves_and_relinks_outside_link(self, three_filesystems):
+    def test_move_mode_moves_and_relinks_outside_link(self, three_filesystems):
         _, ssd, hdd = three_filesystems
         original = self._setup(ssd)
 
-        assert move(ssd / "data" / "media", hdd / "data" / "media", create_parents=True)
+        assert move(
+            ssd / "data" / "media",
+            hdd / "data" / "media",
+            create_parents=True,
+            outside_links="move",
+        )
 
         moved_outside = hdd / "data" / "downloads" / "file.txt"
         moved_inside = hdd / "data" / "media" / "hardlink.txt"
@@ -87,8 +92,8 @@ class TestCrossScopeReadmeExample:
         assert not original.exists()
         assert not (ssd / "data" / "media").exists()
 
-    @pytest.mark.spec("LINK-04", "REMOVED-02")
-    def test_source_scope_leaves_outside_link_in_place(self, three_filesystems):
+    @pytest.mark.spec("LINK-04")
+    def test_default_leaves_outside_link_in_place(self, three_filesystems):
         _, ssd, hdd = three_filesystems
         original = self._setup(ssd)
 
@@ -96,7 +101,6 @@ class TestCrossScopeReadmeExample:
             ssd / "data" / "media",
             hdd / "data" / "media",
             create_parents=True,
-            source_scope=True,
         )
 
         assert original.read_text() == "content"
@@ -113,7 +117,12 @@ class TestCrossScopeReadmeExample:
         os.chmod(downloads, 0o750)
         os.utime(downloads, ns=(PAST_MTIME_NS, PAST_MTIME_NS))
 
-        assert move(ssd / "data" / "media", hdd / "data" / "media", create_parents=True)
+        assert move(
+            ssd / "data" / "media",
+            hdd / "data" / "media",
+            create_parents=True,
+            outside_links="move",
+        )
 
         st = (hdd / "data" / "downloads").stat()
         assert (st.st_uid, st.st_gid) == (1234, 2345)
@@ -187,7 +196,12 @@ class TestBindMountAliases:
             ["mount", "--bind", str(a / "real"), str(a / "view")], check=True
         )
         try:
-            mover = FileMover(a / "view" / "src", c / "src", show_progress=False)
+            mover = FileMover(
+                a / "view" / "src",
+                c / "src",
+                show_progress=False,
+                outside_links="move",  # the scan is what returns the alias paths
+            )
             ok = mover.move()
         finally:
             subprocess.run(["umount", str(a / "view")], check=False)
@@ -231,10 +245,8 @@ class TestInodeCollisions:
         assert (dest / "x").stat().st_ino != (dest / "nested" / y.name).stat().st_ino
         assert result is True
 
-    @pytest.mark.spec("REMOVED-01", "SAFE-08")
-    def test_comprehensive_scan_does_not_touch_other_filesystem(
-        self, three_filesystems
-    ):
+    @pytest.mark.spec("LINK-01", "LINK-05", "SAFE-08")
+    def test_move_mode_scan_does_not_touch_other_filesystem(self, three_filesystems):
         loopfs, a, c = three_filesystems
         src = a / "src"
         src.mkdir()
@@ -248,7 +260,7 @@ class TestInodeCollisions:
         os.link(z, other / "z.link")
         assert z.stat().st_ino == x.stat().st_ino
 
-        assert move(src, c / "src", comprehensive_scan=True) is True
+        assert move(src, c / "src", outside_links="move") is True
 
         assert z.read_text() == "innocent bystander on B"
         assert (other / "z.link").read_text() == "innocent bystander on B"

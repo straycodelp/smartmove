@@ -31,10 +31,8 @@ class FileMover:
         create_parents=False,
         dry_run=False,
         quiet=False,
-        comprehensive_scan=False,
         show_progress=True,
-        no_hardlink_scan=False,
-        source_scope=False,
+        outside_links="leave",
         force=False,
         backup=False,
         backup_suffix="~",
@@ -60,10 +58,8 @@ class FileMover:
         self.dry_run = dry_run
         self.quiet = quiet
         self.dir_manager = DirectoryManager(dry_run)
-        self.comprehensive_scan = comprehensive_scan
         self.show_progress = show_progress
-        self.no_hardlink_scan = no_hardlink_scan
-        self.source_scope = source_scope
+        self.outside_links = outside_links
         self.verify = verify
         # Shared by all moves of one CLI call: never overwrite what it created
         self.ledger = ledger if ledger is not None else RunLedger()
@@ -168,10 +164,8 @@ class FileMover:
             self.dry_run,
             self.quiet,
             self.dir_manager,
-            self.comprehensive_scan,
             self.show_progress,
-            no_hardlink_scan=self.no_hardlink_scan,
-            source_scope=self.source_scope,
+            outside_links=self.outside_links,
             policy=self.policy,
             report=self.report,
             verify=self.verify,
@@ -233,3 +227,11 @@ class FileMover:
             )
         if failed:
             logger.error(f"{failed} item(s) could not be moved and were left in place")
+        outside = len(self.report.outside_links)
+        if outside:
+            logger.warning(
+                f"{outside} moved hardlinked file(s) also had links outside the "
+                "moved sources; those links were left in place and no longer share "
+                "data with the moved copies (use --outside-links=move to move them "
+                "too)"
+            )

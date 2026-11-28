@@ -329,15 +329,15 @@ class TestFailureHandling:
         assert (locked / "secret.txt").read_text() == "keep me"
         assert (dst_base / "tree" / "good.txt").read_text() == "good"
 
-    @pytest.mark.spec("LINK-02", "REMOVED-02")
-    def test_no_hardlink_scan_still_moves_every_link(self, cross_fs):
+    @pytest.mark.spec("LINK-02", "LINK-04")
+    def test_inside_links_move_together_without_any_scan(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
         src.mkdir()
         (src / "h1").write_text("linked")
         os.link(src / "h1", src / "h2")
 
-        assert move(src, dst_base / "tree", no_hardlink_scan=True) is True
+        assert move(src, dst_base / "tree") is True
 
         assert (dst_base / "tree" / "h1").read_text() == "linked"
         assert (dst_base / "tree" / "h2").read_text() == "linked"

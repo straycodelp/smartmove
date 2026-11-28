@@ -138,14 +138,16 @@ Every option the command accepts, with the rules that define it.
 - **LINK-03** On the same filesystem every link is renamed on its own and stays
   a link of the same file wherever it ends up (nothing is copied, so the link
   cannot break).
-- **LINK-04** Outside links, default `--outside-links=leave`
-  **[not implemented yet]**: they are not touched and keep the original data
+- **LINK-04** Outside links, default `--outside-links=leave`: they are not touched and keep the original data
   (their existence is known from `st_nlink`, without any scan).
   Across filesystems the moved inside links then belong to a new file, so the
-  link between them and the outside links is broken: every such group is
-  reported (warning, `outside_links` in the report, exit status unchanged).
-  No filesystem-wide scan is ever needed in this mode.
-- **LINK-05** `--outside-links=move` **[not implemented yet]**: outside links on
+  link between them and the outside links is broken: each such group is listed
+  in `outside_links` of the report (the source path of one of its moved
+  links), one summary warning suggests `--outside-links=move`, and the exit
+  status is unchanged. On the same filesystem nothing is reported, because
+  renamed links stay links (LINK-03). No filesystem-wide scan is ever needed
+  in this mode.
+- **LINK-05** `--outside-links=move`: outside links on
   the source filesystem are found with a filesystem-wide scan and moved too, to
   the same path relative to the root of the destination filesystem (they may
   therefore end up outside DEST). The scan only runs when a file has more links
@@ -252,8 +254,8 @@ Every option the command accepts, with the rules that define it.
   `partial`, `failed`, `error`), `exit_code`, `source`, `destination`,
   `dry_run`, `method` (`copy`, `rename`, `mixed`), `entries_moved`,
   `bytes_copied`, `hardlink_groups`, `directories_created`,
-  `backups_created`, `verified_files`, `up_to_date`, `outside_links`
-  **[not implemented yet]**, `skipped` and `failed` (lists of
+  `backups_created`, `verified_files`, `up_to_date`, `outside_links`,
+  `skipped` and `failed` (lists of
   `{"path", "reason"}`), `error`. With several sources the totals use the same
   keys, `source` is `null`, and `moves` lists one document per source.
 - **OUT-05** `--version` prints `SmartMove X.Y.Z`; `--help` documents every
@@ -284,10 +286,9 @@ Every option the command accepts, with the rules that define it.
 Using a removed option is a usage error (exit 1) whose message says why and
 what to use instead.
 
-- **REMOVED-01** `--comprehensive` **[not implemented yet]**: hardlinks are
+- **REMOVED-01** `--comprehensive`: hardlinks are
   identified per filesystem, so a scan across mounts can never find more.
-- **REMOVED-02** `--source-scope` and `--no-hardlink-scan`
-  **[not implemented yet]**: the default `--outside-links=leave` never scans
+- **REMOVED-02** `--source-scope` and `--no-hardlink-scan`: the default `--outside-links=leave` never scans
   and never touches outside links.
 
 ## 14. Not covered (known limits)
@@ -301,6 +302,4 @@ what to use instead.
 
 ## 15. Pending work
 
-Agreed but not implemented yet: LINK-04 and LINK-05
-(`--outside-links`), DRY-02 fidelity, `outside_links` in OUT-04, EXIT-04
-status codes, section 13 removals.
+Agreed but not implemented yet: DRY-02 fidelity, EXIT-04 status codes.

@@ -57,6 +57,8 @@ _FS_SLOW_SCAN = scanner.FS_SLOW_SCAN
 SYNC_BATCH_MAX_ENTRIES = 1000
 SYNC_BATCH_MAX_BYTES = 512 * 1024 * 1024
 
+OUTSIDE_LINKS_MODES = ("leave", "move")
+
 CREATED_IN_THIS_RUN = "Would overwrite an entry created earlier in this run"
 
 
@@ -79,10 +81,8 @@ class CrossFilesystemMover:
         dry_run=False,
         quiet=False,
         dir_manager=None,
-        comprehensive_scan=False,
         show_progress=True,
-        no_hardlink_scan=False,
-        source_scope=False,
+        outside_links="leave",
         force=False,
         report=None,
         policy=None,
@@ -94,10 +94,10 @@ class CrossFilesystemMover:
         self.dry_run = dry_run
         self.quiet = quiet
         self.dir_manager = dir_manager or DirectoryManager(dry_run)
-        self.comprehensive_scan = comprehensive_scan
+        if outside_links not in OUTSIDE_LINKS_MODES:
+            raise ValueError(f"Invalid outside_links mode: {outside_links!r}")
+        self.outside_links = outside_links
         self.show_progress = show_progress
-        self.no_hardlink_scan = no_hardlink_scan
-        self.source_scope = source_scope
         self.policy = policy if policy is not None else ConflictPolicy(force=force)
         self.force = self.policy.force
         self.verify = verify
@@ -112,6 +112,7 @@ class CrossFilesystemMover:
         self._dirs_ok = set()  # source dirs whose destination directory is ready
         self._pending = []  # committed (source, dest) groups awaiting syncfs
         self._pending_bytes = 0
+        self._outside_groups = set()  # first source path of groups with links left
 
         self.source_root = self._find_mount_point(self.source_path)
         self.dest_root = self._find_mount_point(self.dest_path)
@@ -134,11 +135,7 @@ class CrossFilesystemMover:
     # ------------------------------------------------------------------
 
     def _scan_type(self):
-        if self.comprehensive_scan:
-            return "comprehensive"
-        if self.source_scope:
-            return "source-scope"
-        return "source-filesystem-only"
+        return f"outside-links={self.outside_links}"
 
     def _register_cleanup_handlers(self):
         """Register signal handlers for graceful cleanup"""
@@ -216,38 +213,22 @@ class CrossFilesystemMover:
     # ------------------------------------------------------------------
 
     def _build_hardlink_index(self):
-        """Build the initial hardlink index according to the scan mode"""
+        """Build the filesystem-wide hardlink index (--outside-links=move only)"""
         if self.hardlink_index is not None:
             return
         self.hardlink_index = {}
 
-        if self.no_hardlink_scan or self.source_scope:
-            option = "--no-hardlink-scan" if self.no_hardlink_scan else "--source-scope"
-            logger.info(
-                f"Filesystem-wide hardlink scan disabled via {option}: only links "
-                "inside the source are preserved"
-            )
-            self._index_covers_all_devices = True
+        if self.outside_links == "leave":
+            self._index_covers_all_devices = True  # LINK-04: never scan
             return
 
         if not self._filesystem_supports_scan(self.source_root):
             self._index_covers_all_devices = True
             return
 
-        if self.comprehensive_scan:
-            logger.info(
-                "Using comprehensive scan - may take longer but finds hardlinks "
-                "across all filesystems"
-            )
-            root, cross_mounts = self.source_root, True
-            self._index_covers_all_devices = True
-        else:
-            logger.debug("Using source-filesystem-only scan for optimal performance")
-            root, cross_mounts = self.source_root, False
-            self._scanned_devices.add(os.stat(self.source_root).st_dev)
-
+        self._scanned_devices.add(os.stat(self.source_root).st_dev)
         self.hardlink_index.update(
-            scanner.run_find(root, cross_mounts, self._scan_type())
+            scanner.run_find(self.source_root, False, self._scan_type())
         )
         total = sum(len(paths) for paths in self.hardlink_index.values())
         logger.debug(
@@ -265,9 +246,8 @@ class CrossFilesystemMover:
         if fstype in scanner.FS_SLOW_SCAN:
             logger.warning(
                 f"Source filesystem ({fstype}) supports hardlinks but full-mount "
-                "scan may be very slow. Use --source-scope to limit scan to the "
-                "source directory, or --no-hardlink-scan to skip detection "
-                "entirely."
+                "scan may be very slow; --outside-links=leave (the default) "
+                "needs no scan."
             )
         return True
 
@@ -298,7 +278,10 @@ class CrossFilesystemMover:
         key = scanner.inode_key(st)
         candidates = list(self.source_scan.groups.get(key, []))
         if len(candidates) < st.st_nlink:
-            # Some links live outside the source: only a filesystem scan finds them
+            # Links in the other sources of this run go with them (LINK-06)
+            candidates += self.ledger.links_in_other_sources(key, self.source_path)
+        if len(candidates) < st.st_nlink and self.outside_links == "move":
+            # Links outside every source: only a filesystem scan finds them
             self._ensure_device_indexed(file_path, st)
             candidates += self.hardlink_index.get(key, [])
         verified = [file_path]
@@ -405,6 +388,9 @@ class CrossFilesystemMover:
         self.handled_paths.update(src for src, _ in pairs)
         if len(pairs) > 1:
             self.inode_link_counts[scanner.inode_key(st)] = len(pairs)
+        if len(pairs) < st.st_nlink:
+            # Links left outside: after the copy they no longer share data (LINK-04)
+            self._outside_groups.add(source_file)
         copier = copy_regular_hashing if self.verify else copy_regular
         return self._transfer(pairs, st, copier)
 
@@ -416,6 +402,7 @@ class CrossFilesystemMover:
         if self.dry_run:
             self._print_planned(pairs)
             self.report.record_moved(len(pairs), self._data_size(st), len(pairs) > 1)
+            self._record_outside_links(pairs)
             return True
 
         committed = []
@@ -512,6 +499,12 @@ class CrossFilesystemMover:
             else:
                 removed = self._remove_sources(pairs)
                 self.report.record_moved(removed, self._data_size(st), len(pairs) > 1)
+                if removed:
+                    self._record_outside_links(pairs)
+
+    def _record_outside_links(self, pairs):
+        if pairs[0][0] in self._outside_groups:
+            self.report.outside_links.append(pairs[0][0])
 
     def _abandon(self, pairs, committed, why):
         """Keep the sources of a committed group and undo its destinations"""

@@ -9,26 +9,11 @@ of links on that filesystem, and hardlinks never cross filesystems).
 
 import os
 import shutil
-import subprocess
 
 import pytest
+from fs_spies import FindSpy
 
 from smartmove.core import FileMover
-
-
-class FindSpy:
-    """Record every external `find` invocation (findmnt/blkid are ignored)."""
-
-    def __init__(self, monkeypatch):
-        self.calls = []
-        real_run = subprocess.run
-
-        def spy(cmd, *args, **kwargs):
-            if cmd and os.path.basename(str(cmd[0])) == "find":
-                self.calls.append(list(map(str, cmd)))
-            return real_run(cmd, *args, **kwargs)
-
-        monkeypatch.setattr(subprocess, "run", spy)
 
 
 def _tree_with_internal_hardlinks(src):
@@ -49,9 +34,10 @@ def test_no_find_when_all_hardlinks_are_inside_source(cross_fs, monkeypatch):
     _tree_with_internal_hardlinks(src)
     spy = FindSpy(monkeypatch)
 
-    assert FileMover(src, dst_base / "tree", quiet=True).move() is True
+    mover = FileMover(src, dst_base / "tree", quiet=True, outside_links="move")
+    assert mover.move() is True
 
-    assert spy.calls == []
+    assert spy.calls == [], "move mode scans only when a group is incomplete"
     dest = dst_base / "tree"
     for group in range(3):
         inodes = {(dest / d / f"g{group}").stat().st_ino for d in ("a", "b0", "b1")}
@@ -75,8 +61,8 @@ def test_progress_bar_needs_no_extra_traversal(cross_fs, monkeypatch, capsys):
     assert "100%" in capsys.readouterr().out, "progress total must match entries"
 
 
-@pytest.mark.spec("LINK-04", "REMOVED-02")
-def test_source_scope_never_runs_find(cross_fs, monkeypatch):
+@pytest.mark.spec("LINK-04", "ENV-02")
+def test_default_never_runs_find_even_with_outside_links(cross_fs, monkeypatch):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
     src.mkdir()
@@ -85,7 +71,7 @@ def test_source_scope_never_runs_find(cross_fs, monkeypatch):
     os.link(src / "inside", outside)  # incomplete group, outside the source
     spy = FindSpy(monkeypatch)
 
-    mover = FileMover(src, dst_base / "tree", quiet=True, source_scope=True)
+    mover = FileMover(src, dst_base / "tree", quiet=True)
     assert mover.move() is True
 
     assert spy.calls == []

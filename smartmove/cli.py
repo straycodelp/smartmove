@@ -8,7 +8,7 @@ Uses mv-like interface with automatic cross-filesystem detection.
 Usage:
     sudo smv SOURCE DEST [options]
     sudo smv "/mnt/ssd/movie" "/mnt/hdd/movie" --dry-run
-    sudo smv "/mnt/ssd/movie" "/mnt/hdd/movie" -p --comprehensive
+    sudo smv "/mnt/ssd/movie" "/mnt/hdd/movie" -p --outside-links=move
 """
 
 import argparse
@@ -46,6 +46,35 @@ class SmvArgumentParser(argparse.ArgumentParser):
         self.exit(EXIT_FAILED, f"{self.prog}: error: {message}\n")
 
 
+REMOVED_OPTIONS = {
+    "--comprehensive": (
+        "hardlinks are identified per filesystem, so a scan across mounts can "
+        "never find more; use --outside-links=move to also move links outside "
+        "the sources"
+    ),
+    "--source-scope": (
+        "the default --outside-links=leave never scans and never touches links "
+        "outside the sources"
+    ),
+    "--no-hardlink-scan": (
+        "the default --outside-links=leave never scans and never touches links "
+        "outside the sources"
+    ),
+}
+
+
+class RemovedOption(argparse.Action):
+    """An option removed in 0.4.0: using it is a usage error that says why"""
+
+    removed = True
+    reasons: dict = {}
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser.error(
+            f"{option_string} was removed in 0.4.0: {self.reasons[option_string]}"
+        )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = SmvArgumentParser(
         description="Cross-filesystem file mover with hardlink preservation",
@@ -80,11 +109,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="Preview actions without executing moves"
     )
     parser.add_argument(
-        "--comprehensive",
-        action="store_true",
-        help="Scan all mounted filesystems for hardlinks (slower, for complex storage setups)",
-    )
-    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -113,21 +137,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print only a JSON report on stdout (warnings and errors go to stderr)",
     )
     parser.add_argument(
-        "--no-hardlink-scan",
-        action="store_true",
+        "--outside-links",
+        choices=("leave", "move"),
+        default="leave",
         help=(
-            "Never scan the filesystem for hardlinks outside the source (use on "
-            "slow filesystems like NTFS); links inside the source are kept"
+            "Hardlinks outside the sources: leave them in place (default, no "
+            "filesystem scan) or move them too, under the destination "
+            "filesystem's root"
         ),
     )
-    parser.add_argument(
-        "--source-scope",
-        action="store_true",
-        help=(
-            "Only consider hardlinks inside the source directory "
-            "(links elsewhere stay in place)"
-        ),
-    )
+    for option, reason in REMOVED_OPTIONS.items():
+        parser.add_argument(
+            option, action=RemovedOption, nargs=0, help=argparse.SUPPRESS
+        )
+        RemovedOption.reasons[option] = reason
     overwrite = parser.add_mutually_exclusive_group()
     overwrite.add_argument(
         "-f",
@@ -249,10 +272,8 @@ def run(args, source, dest, no_target_directory=False, ledger=None):
             args.parents,
             args.dry_run,
             args.quiet or args.json,
-            args.comprehensive,
             show_progress=not (args.no_progress or args.json or args.interactive),
-            no_hardlink_scan=args.no_hardlink_scan,
-            source_scope=args.source_scope,
+            outside_links=args.outside_links,
             force=args.force,
             backup=args.backup,
             backup_suffix=args.suffix,

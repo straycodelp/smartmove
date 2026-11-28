@@ -88,6 +88,8 @@ def test_every_implemented_rule_is_verified(request):
 def _parser_options() -> set:
     options = set()
     for action in cli.build_parser()._actions:
+        if getattr(action, "removed", False):
+            continue  # accepted only to explain the removal (REMOVED-*)
         options.update(s for s in action.option_strings if s.startswith("--"))
     return options
 
@@ -99,11 +101,13 @@ def _spec_options(text: str) -> set:
 def test_cli_options_and_specification_agree():
     rules = spec_rules()
     text = SPEC.read_text()
+    # A REMOVED rule names the removed options before its colon; after it, the
+    # explanation may name their replacements
     removed = {
         option
         for rule, body in rules.items()
         if rule.startswith("REMOVED-")
-        for option in _spec_options(body)
+        for option in _spec_options(body.split(":")[0])
     }
     pending_options = {
         option
@@ -122,7 +126,7 @@ def test_cli_options_and_specification_agree():
         option
         for rule in pending_rules(rules)
         if rule.startswith("REMOVED-")
-        for option in _spec_options(rules[rule])
+        for option in _spec_options(rules[rule].split(":")[0])
     }
     still_accepted = (removed & parser) - pending_removals
     assert (

@@ -148,32 +148,19 @@ class TestSmartMoveCLI(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     cli.main()
 
-    def test_main_function_comprehensive(self):
-        """Test main function with comprehensive flag"""
-
-        test_args = [
-            "smartmove.py",
-            str(self.source_file),
-            str(self.dest_file),
-            "--comprehensive",
-        ]
-
-        with patch.object(sys, "argv", test_args):
-            with patch("os.geteuid", return_value=0):
-                with patch("smartmove.cli.FileMover") as mock_mover:
-                    mock_instance = mock_mover.return_value
-                    mock_instance.report = MoveReport()
-                    mock_instance.move.return_value = True
-
-                    try:
+    @pytest.mark.spec("LINK-04", "LINK-05")
+    def test_outside_links_option_reaches_the_mover(self):
+        """Default leave; --outside-links=move is passed through"""
+        for extra, expected in (([], "leave"), (["--outside-links=move"], "move")):
+            with self.subTest(args=extra):
+                argv = ["smartmove.py", str(self.source_file), str(self.dest_file)]
+                with patch.object(sys, "argv", argv + extra):
+                    with patch("smartmove.cli.FileMover") as mock_mover:
+                        mock_mover.return_value.move.return_value = True
+                        mock_mover.return_value.report = MoveReport()
                         cli.main()
-                    except SystemExit as e:
-                        if e.code != 0:
-                            raise
-
-                    # Verify comprehensive flag was passed
-                    call_args = mock_mover.call_args
-                    self.assertTrue(call_args[0][5])  # comprehensive_scan parameter
+                        kwargs = mock_mover.call_args.kwargs
+                        self.assertEqual(kwargs["outside_links"], expected)
 
     def test_no_progress_flag_parsing(self):
         """Test --no-progress flag is parsed correctly"""

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from smartmove.core import scanner
+
 
 class RunLedger:
     def __init__(self):
@@ -24,9 +26,28 @@ class RunLedger:
         # hardlink living inside another source goes to that source's place
         self._plan: list[tuple[Path, Path]] = []
         self.moved_sources: set[Path] = set()
+        self._scans: dict[Path, scanner.SourceScan] = {}
 
     def plan_move(self, source: Path, dest: Path) -> None:
         self._plan.append((Path(source), Path(dest)))
+
+    def links_in_other_sources(self, key, own_source: Path) -> list:
+        """Paths with inode key inside the other sources of the run (LINK-06).
+
+        The other sources are scanned once, lazily, only when a hardlink group
+        of one source is incomplete: no filesystem-wide scan is needed.
+        """
+        links = []
+        for source, _dest in self._plan:
+            if source == own_source:
+                continue
+            if source not in self._scans:
+                try:
+                    self._scans[source] = scanner.scan_source(source)
+                except OSError:
+                    self._scans[source] = scanner.SourceScan()
+            links.extend(self._scans[source].groups.get(key, []))
+        return links
 
     def planned_destination(self, path: Path):
         """Destination of path if it lies inside a planned source, else None"""

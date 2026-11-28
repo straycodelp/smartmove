@@ -40,6 +40,8 @@ class MoveReport:
     error: str | None = None
     # Left at the source on purpose (--update and destination not older)
     up_to_date: list[Path] = field(default_factory=list)
+    # Moved hardlink groups whose other links stayed outside (LINK-04)
+    outside_links: list[Path] = field(default_factory=list)
     skipped: list[tuple[Path, str]] = field(default_factory=list)
     failed: list[tuple[Path, str]] = field(default_factory=list)
 
@@ -90,6 +92,7 @@ class MoveReport:
             "backups_created": self.backups_created,
             "verified_files": self.verified_files,
             "up_to_date": [str(p) for p in self.up_to_date],
+            "outside_links": [str(p) for p in self.outside_links],
             "skipped": [{"path": str(p), "reason": r} for p, r in self.skipped],
             "failed": [{"path": str(p), "reason": r} for p, r in self.failed],
             "error": self.error,
@@ -111,6 +114,7 @@ class MoveReport:
             total.backups_created += r.backups_created
             total.verified_files += r.verified_files
             total.up_to_date.extend(r.up_to_date)
+            total.outside_links.extend(r.outside_links)
             total.skipped.extend(r.skipped)
             total.failed.extend(r.failed)
             if r.error is not None:
