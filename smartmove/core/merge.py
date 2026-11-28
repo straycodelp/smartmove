@@ -17,6 +17,7 @@ import os
 import stat
 from pathlib import Path
 
+from smartmove.core.ledger import RunLedger
 from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
 from smartmove.core.transfer import (
@@ -41,9 +42,14 @@ class SameFilesystemMove:
         dry_run: bool,
         report: MoveReport,
         print_action,
+        ledger: RunLedger | None = None,
     ):
-        self.source = Path(source)
-        self.dest = Path(dest)
+        # Local import: filesystem imports this package's modules too
+        from smartmove.core.filesystem import normalize_path
+
+        self.source = normalize_path(source)
+        self.dest = normalize_path(dest)
+        self.ledger = ledger if ledger is not None else RunLedger()
         self.policy = policy
         self.dry_run = dry_run
         self.report = report
@@ -89,9 +95,25 @@ class SameFilesystemMove:
             self._resolve_existing_file(src, dst, dst_st)
 
     def _resolve_existing_file(self, src: Path, dst: Path, dst_st) -> None:
+        src_st = os.lstat(src)
+        if os.path.samestat(src_st, dst_st):
+            # rename(2) onto another link of the same inode silently does nothing
+            self._skip(
+                DestinationConflict(
+                    dst, "Source and destination are the same file", False
+                )
+            )
+            return
+        if dst in self.ledger:
+            self._skip(
+                DestinationConflict(
+                    dst, "Would overwrite an entry created earlier in this run", False
+                )
+            )
+            return
         if self.policy.backup and self._backup_blocked(dst):
             return
-        decision = self.policy.decide(os.lstat(src), [(dst, dst_st)])
+        decision = self.policy.decide(src_st, [(dst, dst_st)])
         if decision is Decision.UP_TO_DATE:
             self.report.up_to_date.append(dst)
             self._print_action(f"Up to date, left in place: {src}")
@@ -106,6 +128,13 @@ class SameFilesystemMove:
 
     def _backup_blocked(self, dst: Path) -> bool:
         backup = self.policy.backup_path(dst)
+        if backup in self.ledger:
+            self._skip(
+                DestinationConflict(
+                    backup, "Backup would overwrite an entry created in this run", False
+                )
+            )
+            return True
         if backup.is_dir() and not backup.is_symlink():
             self._skip(DestinationConflict(backup, "Backup path is a directory", False))
             return True
@@ -121,7 +150,9 @@ class SameFilesystemMove:
         try:
             if replace:
                 backup = rename_replacing(src, dst, self.policy.backup_suffix)
-                self.report.backups_created += int(backup is not None)
+                if backup is not None:
+                    self.report.backups_created += 1
+                    self.ledger.record(backup)
             else:
                 rename_no_clobber(src, dst, is_dir)
         except FileExistsError:
@@ -136,6 +167,10 @@ class SameFilesystemMove:
             hint = " (crosses a mount point)" if e.errno == errno.EXDEV else ""
             self._fail(src, f"Move failed{hint}, source kept: {e}")
             return
+        if is_dir:
+            self.ledger.record_tree(dst)
+        else:
+            self.ledger.record(dst)
         self.report.entries_moved += 1
         self._print_action(f"✓ Moved: {action}")
 

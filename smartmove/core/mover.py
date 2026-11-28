@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from smartmove.core.filesystem import CrossFilesystemMover, normalize_path
+from smartmove.core.ledger import RunLedger
 from smartmove.core.merge import CrossDeviceRename, SameFilesystemMove
 from smartmove.core.policy import ConflictPolicy
 from smartmove.core.report import MoveReport
@@ -42,6 +43,7 @@ class FileMover:
         ask=None,
         verify=False,
         no_target_directory=False,
+        ledger=None,
     ):
         self.source_path = Path(source_path)
         self.dest_path = Path(dest_path)
@@ -63,6 +65,8 @@ class FileMover:
         self.no_hardlink_scan = no_hardlink_scan
         self.source_scope = source_scope
         self.verify = verify
+        # Shared by all moves of one CLI call: never overwrite what it created
+        self.ledger = ledger if ledger is not None else RunLedger()
         self.policy = ConflictPolicy(
             force=force,
             backup=backup,
@@ -149,6 +153,7 @@ class FileMover:
             self.dry_run,
             self.report,
             self._print_action,
+            ledger=self.ledger,
         ).run()
 
     def _cross_filesystem_move(self):
@@ -165,6 +170,7 @@ class FileMover:
             policy=self.policy,
             report=self.report,
             verify=self.verify,
+            ledger=self.ledger,
         )
         if self._source_is_directory():
             return cross_mover.move_directory()

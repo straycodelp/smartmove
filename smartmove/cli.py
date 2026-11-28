@@ -20,6 +20,7 @@ from pathlib import Path
 
 from smartmove.core import FileMover
 from smartmove.core.filesystem import normalize_path
+from smartmove.core.ledger import RunLedger
 from smartmove.core.report import EXIT_FAILED, MoveReport
 
 # Configure logging (stderr; stdout is reserved for actions, summary or JSON)
@@ -190,6 +191,12 @@ class OperandError(ValueError):
 
 def resolve_operands(args):
     """Return (sources, destination, into_directory) following mv(1) rules"""
+    operands = list(args.paths)
+    if args.target_directory is not None:
+        operands.append(args.target_directory)
+    if any(not operand.strip() for operand in operands):
+        # "" + "/" would silently become the root directory
+        raise OperandError("empty path operand")
     if args.target_directory is not None:
         return args.paths, args.target_directory, True
     if len(args.paths) < 2:
@@ -218,7 +225,7 @@ def check_operands(sources, dest, into_directory, create_parents):
             )
 
 
-def run(args, source, dest, no_target_directory=False) -> MoveReport:
+def run(args, source, dest, no_target_directory=False, ledger=None):
     """Run one move and return its report; fatal errors are recorded in it"""
     mover = None
     try:
@@ -240,6 +247,7 @@ def run(args, source, dest, no_target_directory=False) -> MoveReport:
             ask=ask_on_terminal if args.interactive else None,
             verify=args.verify,
             no_target_directory=no_target_directory,
+            ledger=ledger,
         )
         if not mover.move() and not mover.report.exit_code:
             mover.report.error = "Operation failed"
@@ -259,12 +267,13 @@ def run_all(args):
     """Returns (report, json_document)"""
     sources, dest, into_directory = resolve_operands(args)
     check_operands(sources, dest, into_directory, args.parents)
+    ledger = RunLedger()
     if len(sources) == 1:
         target = dest.rstrip("/") + "/" if into_directory else dest
-        report = run(args, sources[0], target, args.no_target_directory)
+        report = run(args, sources[0], target, args.no_target_directory, ledger)
         return report, report.to_dict()
     target = dest.rstrip("/") + "/"
-    reports = [run(args, source, target) for source in sources]
+    reports = [run(args, source, target, ledger=ledger) for source in sources]
     total = MoveReport.aggregate(reports, destination=dest)
     document = total.to_dict()
     document["source"] = None

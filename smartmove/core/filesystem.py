@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 from smartmove.core import scanner
+from smartmove.core.ledger import RunLedger
 from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
 from smartmove.core.transfer import (
@@ -38,6 +39,7 @@ from smartmove.core.transfer import (
     copy_symlink,
     disk_digest,
     remove_quietly,
+    source_unchanged,
     sync_filesystem,
     temp_path_in,
     undo_commit,
@@ -54,6 +56,9 @@ _FS_SLOW_SCAN = scanner.FS_SLOW_SCAN
 # how much is flushed at once and how many duplicates an interruption can leave.
 SYNC_BATCH_MAX_ENTRIES = 1000
 SYNC_BATCH_MAX_BYTES = 512 * 1024 * 1024
+
+CREATED_IN_THIS_RUN = "Would overwrite an entry created earlier in this run"
+BACKUP_CREATED_IN_THIS_RUN = "Backup would overwrite an entry created in this run"
 
 
 def normalize_path(path) -> Path:
@@ -83,6 +88,7 @@ class CrossFilesystemMover:
         report=None,
         policy=None,
         verify=False,
+        ledger=None,
     ):
         self.source_path = normalize_path(source_path)
         self.dest_path = normalize_path(dest_path)
@@ -96,6 +102,7 @@ class CrossFilesystemMover:
         self.policy = policy if policy is not None else ConflictPolicy(force=force)
         self.force = self.policy.force
         self.verify = verify
+        self.ledger = ledger if ledger is not None else RunLedger()
         self.report = report if report is not None else MoveReport()
         self.verbose_mode = logging.getLogger().getEffectiveLevel() <= logging.INFO
 
@@ -398,6 +405,10 @@ class CrossFilesystemMover:
             return self._fail(pairs[0][0], f"Copy failed, source kept: {e}")
 
         self.report.backups_created += sum(1 for c in committed if c.backup)
+        for entry in committed:
+            self.ledger.record(entry.path)
+            if entry.backup is not None:
+                self.ledger.record(entry.backup)
         self._queue_removal(pairs, st, committed, digest)
         return True
 
@@ -456,23 +467,31 @@ class CrossFilesystemMover:
             for directory in self._sync_targets(batch):
                 sync_filesystem(directory)
         except OSError as e:
-            for pairs, *_ in batch:
-                self._fail(
-                    pairs[0][0],
-                    f"Destination could not be flushed to disk, source kept: {e}",
-                )
+            for pairs, _st, committed, _digest in batch:
+                self._abandon(pairs, committed, f"destination flush failed ({e})")
             return
         for pairs, st, committed, digest in batch:
             if digest is not None and not self._verified(committed, digest):
-                self._rollback(committed)
-                self._fail(
-                    pairs[0][0],
-                    "Verification failed: the flushed destination differs from the "
-                    "source; source kept, destination removed",
+                self._abandon(
+                    pairs, committed, "verification failed: the copy on disk differs"
                 )
-                continue
-            removed = self._remove_sources(pairs)
-            self.report.record_moved(removed, self._data_size(st), len(pairs) > 1)
+            elif not all(source_unchanged(source, st) for source, _ in pairs):
+                self._abandon(
+                    pairs, committed, "the source changed after it was copied"
+                )
+            else:
+                removed = self._remove_sources(pairs)
+                self.report.record_moved(removed, self._data_size(st), len(pairs) > 1)
+
+    def _abandon(self, pairs, committed, why):
+        """Keep the sources of a committed group and undo its destinations"""
+        undone = self._rollback(committed)
+        state = (
+            "destination rolled back"
+            if undone
+            else "destination could NOT be fully rolled back (see errors above)"
+        )
+        self._fail(pairs[0][0], f"Not moved, {why}; source kept, {state}")
 
     def _verified(self, committed, digest):
         """Re-read every distinct destination inode from disk and compare"""
@@ -515,17 +534,26 @@ class CrossFilesystemMover:
                 continue
             except FileNotFoundError:
                 continue
+            if dest in self.ledger:
+                conflicts.append(DestinationConflict(dest, CREATED_IN_THIS_RUN, False))
+                continue
             existing.append((dest, dest_st))
-            backup = self.policy.backup_path(dest)
-            if self.policy.backup and backup.is_dir() and not backup.is_symlink():
-                conflicts.append(
-                    DestinationConflict(backup, "Backup path is a directory", False)
-                )
+            if self.policy.backup:
+                conflict = self._backup_conflict(self.policy.backup_path(dest))
+                if conflict is not None:
+                    conflicts.append(conflict)
         for conflict in conflicts:
             self._skip(conflict)
         if conflicts:
             return None
         return self._apply_policy(pairs, st, existing)
+
+    def _backup_conflict(self, backup):
+        if backup in self.ledger:
+            return DestinationConflict(backup, BACKUP_CREATED_IN_THIS_RUN, False)
+        if backup.is_dir() and not backup.is_symlink():
+            return DestinationConflict(backup, "Backup path is a directory", False)
+        return None
 
     def _apply_policy(self, pairs, st, existing):
         decision = self.policy.decide(st, existing)
@@ -565,12 +593,16 @@ class CrossFilesystemMover:
             source_st = os.lstat(source_dir)
             os.mkdir(dest_dir, 0o700)
             self._created_dirs.append((dest_dir, source_st))
+            self.ledger.record_tree(dest_dir)
             self.report.directories_created += 1
 
     def _rollback(self, committed):
-        """Undo commits of a failed group; backups are put back"""
-        for entry in reversed(committed):
-            undo_commit(entry)
+        """Undo commits of a failed group; backups are put back.
+
+        Returns True if every destination is back to its previous state.
+        """
+        results = [undo_commit(entry) for entry in reversed(committed)]
+        return all(results)
 
     def _remove_sources(self, pairs):
         """Delete sources of a flushed group; returns how many were removed"""
@@ -581,10 +613,11 @@ class CrossFilesystemMover:
             self._print_action(f"✓ {verb}: {dest if index else first_dest}")
             try:
                 os.unlink(source)
-                removed += 1
-                self._print_action(f"✓ Removed: {source}")
             except OSError as e:
                 self._fail(source, f"Copied but source could not be removed: {e}")
+                continue
+            removed += 1
+            self._print_action(f"✓ Removed: {source}")
         return removed
 
     def _print_planned(self, pairs):
@@ -613,13 +646,15 @@ class CrossFilesystemMover:
     def move_file(self):
         """Move a single non-directory source"""
         try:
-            moved = self.move_entry(self.source_path, self.dest_path)
+            self.move_entry(self.source_path, self.dest_path)
+            if not self.dry_run:
+                self._flush_pending()
         finally:
+            # Flushed (and possibly rolled back) first: a read-only directory
+            # mode must not block removing a bad copy
             if not self.dry_run:
                 self._apply_directory_metadata()
-        if not self.dry_run:
-            self._flush_pending()
-        return moved and self.report.ok
+        return self.report.ok
 
     # ------------------------------------------------------------------
     # Directories
@@ -639,13 +674,15 @@ class CrossFilesystemMover:
 
         try:
             files_processed = self._walk_and_move(progress)
+            if not self.dry_run:
+                self._flush_pending()
         finally:
-            # Also on interruption: created directories must not stay 0700
+            # After the flush (a read-only mode must not block a rollback), and
+            # also on interruption (created directories must not stay 0700)
             if not self.dry_run:
                 self._apply_directory_metadata()
 
         if not self.dry_run:
-            self._flush_pending()
             self._remove_empty_dirs()
 
         self._log_directory_completion(files_processed)
@@ -706,6 +743,7 @@ class CrossFilesystemMover:
         try:
             source_st = os.lstat(source_dir)
             os.mkdir(dest_dir, 0o700)
+            self.ledger.record_tree(dest_dir)
         except OSError as e:
             return self._fail(source_dir, f"Cannot create destination directory: {e}")
         self._created_dirs.append((dest_dir, source_st))

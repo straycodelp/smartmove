@@ -112,12 +112,27 @@ def apply_ownership(path: Path, st: os.stat_result) -> None:
 
 
 def _same_content_identity(before: os.stat_result, after: os.stat_result) -> bool:
+    """Same inode, not written to since `before` (ctime cannot be set by utime)"""
     return (
         before.st_ino == after.st_ino
         and before.st_dev == after.st_dev
         and before.st_size == after.st_size
         and before.st_mtime_ns == after.st_mtime_ns
+        and before.st_ctime_ns == after.st_ctime_ns
     )
+
+
+def source_unchanged(path: Path, st: os.stat_result) -> bool:
+    """True if path is still the entry that was copied, untouched since then"""
+    try:
+        return _same_content_identity(st, os.lstat(path))
+    except OSError:
+        return False
+
+
+def _create_private(temp: Path) -> int:
+    """Create temp readable by its owner only; the source mode is applied later"""
+    return os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 
 
 def copy_regular(source: Path, temp: Path, source_st: os.stat_result) -> None:
@@ -126,6 +141,7 @@ def copy_regular(source: Path, temp: Path, source_st: os.stat_result) -> None:
     chown is applied before chmod/copystat: chown clears setuid/setgid bits.
     Durability is ensured later, per batch, by sync_filesystem().
     """
+    os.close(_create_private(temp))
     shutil.copyfile(source, temp)
     apply_ownership(temp, source_st)
     shutil.copystat(source, temp)
@@ -158,7 +174,7 @@ def copy_regular_hashing(source: Path, temp: Path, source_st: os.stat_result) ->
     the destination after it has been flushed to disk.
     """
     digest = _new_hash()
-    with open(source, "rb") as src, open(temp, "xb") as dst:
+    with open(source, "rb") as src, os.fdopen(_create_private(temp), "wb") as dst:
         while chunk := src.read(HASH_CHUNK):
             digest.update(chunk)
             dst.write(chunk)
@@ -262,18 +278,30 @@ def commit(
     os.link(temp, staged, follow_symlinks=False)
     try:
         os.replace(staged, final)
-    except OSError:
+    except BaseException:  # also an interrupt: never leave the staged link behind
         remove_quietly(staged)
         raise
     return Committed(final, replaced=True)
 
 
-def undo_commit(committed: Committed) -> None:
-    """Remove a committed entry; put its backup back if one was taken"""
+def undo_commit(committed: Committed) -> bool:
+    """Remove a committed entry and put its backup back if one was taken.
+
+    Returns True only if the destination is back to its previous state.
+    """
     if committed.replaced and committed.backup is None:
-        logger.error(f"Overwritten destination cannot be restored: {committed.path}")
-        return
-    remove_quietly(committed.path)
+        logger.error(
+            f"{committed.path} replaced an existing file without a backup and "
+            "cannot be restored; it is left in place"
+        )
+        return False
+    try:
+        os.unlink(committed.path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        logger.error(f"Could not remove {committed.path}: {e}")
+        return False
     if committed.backup is not None:
         try:
             os.replace(committed.backup, committed.path)
@@ -282,6 +310,8 @@ def undo_commit(committed: Committed) -> None:
                 f"Could not restore backup {committed.backup} -> "
                 f"{committed.path}: {e}"
             )
+            return False
+    return True
 
 
 def rename_replacing(source: Path, dest: Path, backup_suffix: Optional[str]):
