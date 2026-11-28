@@ -35,7 +35,10 @@ class MoveReport:
     bytes_copied: int = 0
     hardlink_groups: int = 0
     directories_created: int = 0
+    backups_created: int = 0
     error: str | None = None
+    # Left at the source on purpose (--update and destination not older)
+    up_to_date: list[Path] = field(default_factory=list)
     skipped: list[tuple[Path, str]] = field(default_factory=list)
     failed: list[tuple[Path, str]] = field(default_factory=list)
 
@@ -83,6 +86,8 @@ class MoveReport:
             "bytes_copied": self.bytes_copied,
             "hardlink_groups": self.hardlink_groups,
             "directories_created": self.directories_created,
+            "backups_created": self.backups_created,
+            "up_to_date": [str(p) for p in self.up_to_date],
             "skipped": [{"path": str(p), "reason": r} for p, r in self.skipped],
             "failed": [{"path": str(p), "reason": r} for p, r in self.failed],
             "error": self.error,
@@ -100,7 +105,9 @@ class MoveReport:
             ),
             f"{groups} hardlink group{'' if groups == 1 else 's'}",
         ]
-        return (
-            ", ".join(parts)
-            + f"; {len(self.skipped)} skipped, {len(self.failed)} failed"
-        )
+        tail = f"; {len(self.skipped)} skipped, {len(self.failed)} failed"
+        if self.up_to_date:
+            tail += f", {len(self.up_to_date)} already up to date"
+        if self.backups_created:
+            tail += f", {self.backups_created} backed up"
+        return ", ".join(parts) + tail

@@ -18,7 +18,9 @@ import os
 import shutil
 import stat
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -170,19 +172,52 @@ def _copy_times(path: Path, st: os.stat_result, follow_symlinks: bool) -> None:
         logger.debug(f"Could not preserve timestamps for {path}: {e}")
 
 
-def commit(temp: Path, final: Path, force: bool) -> bool:
-    """Give the temp entry its final name. Returns True if something was replaced.
+@dataclass(frozen=True)
+class Committed:
+    """A destination entry created by commit(), with what it replaced"""
+
+    path: Path
+    replaced: bool = False
+    backup: Optional[Path] = None
+
+
+def take_backup(dest: Path, backup: Path) -> None:
+    """Rename dest to backup (replacing an older backup file, like mv)"""
+    try:
+        if stat.S_ISDIR(os.lstat(backup).st_mode):
+            raise DestinationConflict(backup, "Backup path is a directory", False)
+    except FileNotFoundError:
+        pass
+    os.replace(dest, backup)
+
+
+def commit(
+    temp: Path, final: Path, force: bool, backup_suffix: Optional[str] = None
+) -> Committed:
+    """Give the temp entry its final name.
 
     Without force this uses link(2), which fails atomically if final exists,
-    so an entry appearing concurrently is never clobbered.
+    so an entry appearing concurrently is never clobbered. With a backup
+    suffix the existing entry is renamed aside first and restored if the
+    new link cannot be created.
     """
     try:
         os.link(temp, final, follow_symlinks=False)
-        return False
+        return Committed(final)
     except FileExistsError:
         if not force:
             raise DestinationConflict(final, "Destination exists", True)
     check_destination(final, force=True)
+    if backup_suffix:
+        backup = final.with_name(final.name + backup_suffix)
+        take_backup(final, backup)
+        try:
+            os.link(temp, final, follow_symlinks=False)
+        except BaseException:
+            if not os.path.lexists(final):
+                os.replace(backup, final)
+            raise
+        return Committed(final, replaced=True, backup=backup)
     staged = temp_path_in(final.parent)
     os.link(temp, staged, follow_symlinks=False)
     try:
@@ -190,7 +225,39 @@ def commit(temp: Path, final: Path, force: bool) -> bool:
     except OSError:
         remove_quietly(staged)
         raise
-    return True
+    return Committed(final, replaced=True)
+
+
+def undo_commit(committed: Committed) -> None:
+    """Remove a committed entry; put its backup back if one was taken"""
+    if committed.replaced and committed.backup is None:
+        logger.error(f"Overwritten destination cannot be restored: {committed.path}")
+        return
+    remove_quietly(committed.path)
+    if committed.backup is not None:
+        try:
+            os.replace(committed.backup, committed.path)
+        except OSError as e:
+            logger.error(
+                f"Could not restore backup {committed.backup} -> "
+                f"{committed.path}: {e}"
+            )
+
+
+def rename_replacing(source: Path, dest: Path, backup_suffix: Optional[str]):
+    """Same-filesystem replace of an existing non-directory; returns backup path"""
+    if not backup_suffix:
+        os.replace(source, dest)
+        return None
+    backup = dest.with_name(dest.name + backup_suffix)
+    take_backup(dest, backup)
+    try:
+        rename_no_clobber(source, dest, is_dir=False)
+    except BaseException:
+        if not os.path.lexists(dest):
+            os.replace(backup, dest)
+        raise
+    return backup
 
 
 def rename_no_clobber(source: Path, dest: Path, is_dir: bool) -> None:

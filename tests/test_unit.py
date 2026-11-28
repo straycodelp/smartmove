@@ -347,11 +347,11 @@ class TestCrossFilesystemMover(unittest.TestCase):
         real_commit = fs_module.commit
         calls = []
 
-        def flaky_commit(temp, final, force):
+        def flaky_commit(temp, final, *args, **kwargs):
             calls.append(final)
             if len(calls) == 2:
                 raise OSError(errno.EIO, "Injected failure")
-            return real_commit(temp, final, force)
+            return real_commit(temp, final, *args, **kwargs)
 
         with patch.object(fs_module, "commit", side_effect=flaky_commit):
             success = mover.move_hardlink_group(test_file, self.dest_dir / "moved.txt")

@@ -83,11 +83,39 @@ def build_parser() -> argparse.ArgumentParser:
             "(links elsewhere stay in place)"
         ),
     )
-    parser.add_argument(
+    overwrite = parser.add_mutually_exclusive_group()
+    overwrite.add_argument(
         "-f",
         "--force",
         action="store_true",
         help="Overwrite existing destination files (directories are never replaced)",
+    )
+    overwrite.add_argument(
+        "-i",
+        "--interactive",
+        action="store_true",
+        help="Ask before overwriting (no answer means no); disables the progress bar",
+    )
+    parser.add_argument(
+        "-b",
+        "--backup",
+        action="store_true",
+        help="Rename existing destination files to NAME~ before overwriting them",
+    )
+    parser.add_argument(
+        "-S",
+        "--suffix",
+        default="~",
+        help="Backup suffix for --backup (default: ~)",
+    )
+    parser.add_argument(
+        "-u",
+        "--update",
+        action="store_true",
+        help=(
+            "Overwrite only if the source is newer; otherwise leave it in place "
+            "(not counted as a conflict)"
+        ),
     )
     parser.add_argument("--version", action="version", version="SmartMove 0.3.0")
     return parser
@@ -108,6 +136,16 @@ def configure_logging(args, parser) -> None:
     logging.getLogger().setLevel(level)
 
 
+def ask_on_terminal(question: str) -> bool:
+    """Prompt on stderr, answer from stdin; end of input means no (like mv -i)"""
+    sys.stderr.write(f"smv: {question}? [y/N] ")
+    sys.stderr.flush()
+    answer = sys.stdin.readline()
+    if not answer:
+        sys.stderr.write("\n")
+    return answer.strip().lower() in ("y", "yes")
+
+
 def run(args) -> MoveReport:
     """Run the move and return its report; fatal errors are recorded in it"""
     mover = None
@@ -119,10 +157,15 @@ def run(args) -> MoveReport:
             args.dry_run,
             args.quiet or args.json,
             args.comprehensive,
-            show_progress=not (args.no_progress or args.json),
+            show_progress=not (args.no_progress or args.json or args.interactive),
             no_hardlink_scan=args.no_hardlink_scan,
             source_scope=args.source_scope,
             force=args.force,
+            backup=args.backup,
+            backup_suffix=args.suffix,
+            update=args.update,
+            interactive=args.interactive,
+            ask=ask_on_terminal if args.interactive else None,
         )
         if not mover.move() and not mover.report.exit_code:
             mover.report.error = "Operation failed"

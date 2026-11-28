@@ -7,7 +7,8 @@ Safety rules (never relaxed):
 - a source entry is deleted only after its destination is fully written,
   verified and committed, and the destination filesystem has been flushed to
   stable storage (syncfs, once per batch of entries);
-- an existing destination is never replaced unless ``force`` is set, and a
+- an existing destination file is only replaced when the ConflictPolicy
+  allows it (and is backed up first with --backup, restored on failure); a
   directory is never replaced at all;
 - anything that cannot be moved is left untouched and recorded in the report.
 """
@@ -24,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 from smartmove.core import scanner
+from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
 from smartmove.core.transfer import (
     DestinationConflict,
@@ -36,6 +38,7 @@ from smartmove.core.transfer import (
     remove_quietly,
     sync_filesystem,
     temp_path_in,
+    undo_commit,
 )
 from smartmove.utils import DirectoryManager, ProgressReporter
 
@@ -76,6 +79,7 @@ class CrossFilesystemMover:
         source_scope=False,
         force=False,
         report=None,
+        policy=None,
     ):
         self.source_path = normalize_path(source_path)
         self.dest_path = normalize_path(dest_path)
@@ -86,7 +90,8 @@ class CrossFilesystemMover:
         self.show_progress = show_progress
         self.no_hardlink_scan = no_hardlink_scan
         self.source_scope = source_scope
-        self.force = force
+        self.policy = policy if policy is not None else ConflictPolicy(force=force)
+        self.force = self.policy.force
         self.report = report if report is not None else MoveReport()
         self.verbose_mode = logging.getLogger().getEffectiveLevel() <= logging.INFO
 
@@ -365,7 +370,8 @@ class CrossFilesystemMover:
 
     def _transfer(self, pairs, st, materialise):
         """Materialise, commit to every destination, queue sources for deletion"""
-        if not self._preflight(pairs):
+        replaceable = self._preflight(pairs, st)
+        if replaceable is None:
             return False
         if self.dry_run:
             self._print_planned(pairs)
@@ -376,7 +382,7 @@ class CrossFilesystemMover:
         try:
             for source, dest in pairs:
                 self._ensure_parent(source, dest)
-            self._materialise_and_commit(pairs, st, materialise, committed)
+            self._materialise_and_commit(pairs, st, materialise, committed, replaceable)
         except DestinationConflict as conflict:
             self._rollback(committed)
             return self._skip(conflict)
@@ -384,10 +390,11 @@ class CrossFilesystemMover:
             self._rollback(committed)
             return self._fail(pairs[0][0], f"Copy failed, source kept: {e}")
 
+        self.report.backups_created += sum(1 for c in committed if c.backup)
         self._queue_removal(pairs, st)
         return True
 
-    def _materialise_and_commit(self, pairs, st, materialise, committed):
+    def _materialise_and_commit(self, pairs, st, materialise, committed, replaceable):
         """One copy per destination filesystem; links within each filesystem"""
         source = pairs[0][0]
         if len(pairs) == 1:
@@ -407,7 +414,9 @@ class CrossFilesystemMover:
             try:
                 materialise(source, temp, st)
                 for dest in dests:
-                    committed.append((dest, commit(temp, dest, self.force)))
+                    allowed = dest in replaceable
+                    suffix = self.policy.backup_suffix if allowed else None
+                    committed.append(commit(temp, dest, allowed, suffix))
             finally:
                 remove_quietly(temp)
                 self._untrack_temp_file(temp)
@@ -454,16 +463,51 @@ class CrossFilesystemMover:
             targets.setdefault(os.stat(parent).st_dev, parent)
         return list(targets.values())
 
-    def _preflight(self, pairs):
-        conflicts = []
+    def _preflight(self, pairs, st):
+        """Check every destination of a group before touching anything.
+
+        Returns the destinations the policy allows to replace, or None when the
+        group must not be moved (conflict, declined, or already up to date).
+        """
+        conflicts, existing = [], []
         for _, dest in pairs:
             try:
-                check_destination(dest, self.force)
+                check_destination(dest, force=True)  # structural conflicts only
+                dest_st = os.lstat(dest)
             except DestinationConflict as conflict:
                 conflicts.append(conflict)
+                continue
+            except FileNotFoundError:
+                continue
+            existing.append((dest, dest_st))
+            backup = self.policy.backup_path(dest)
+            if self.policy.backup and backup.is_dir() and not backup.is_symlink():
+                conflicts.append(
+                    DestinationConflict(backup, "Backup path is a directory", False)
+                )
         for conflict in conflicts:
             self._skip(conflict)
-        return not conflicts
+        if conflicts:
+            return None
+        return self._apply_policy(pairs, st, existing)
+
+    def _apply_policy(self, pairs, st, existing):
+        decision = self.policy.decide(st, existing)
+        if decision is Decision.UP_TO_DATE:
+            self.handled_paths.update(source for source, _ in pairs)
+            for dest, _ in existing:
+                self.report.up_to_date.append(dest)
+                self._print_action(f"Up to date, left in place: {dest}")
+            return None
+        if decision is Decision.SKIP:
+            for dest, _ in existing:
+                self._skip(
+                    DestinationConflict(
+                        dest, self.policy.skip_reason, not self.policy.interactive
+                    )
+                )
+            return None
+        return {dest for dest, _ in existing}
 
     def _ensure_parent(self, source, dest):
         """Create missing destination parents with the source dirs' metadata.
@@ -488,11 +532,9 @@ class CrossFilesystemMover:
             self.report.directories_created += 1
 
     def _rollback(self, committed):
-        for dest, replaced in committed:
-            if replaced:
-                logger.error(f"Overwritten destination cannot be restored: {dest}")
-            else:
-                remove_quietly(dest)
+        """Undo commits of a failed group; backups are put back"""
+        for entry in reversed(committed):
+            undo_commit(entry)
 
     def _remove_sources(self, pairs):
         """Delete sources of a flushed group; returns how many were removed"""

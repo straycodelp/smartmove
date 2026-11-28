@@ -48,6 +48,10 @@ sudo smv "/mnt/mergefs/dataset" "/mnt/archive" --comprehensive --verbose
 - `--source-scope` - Only consider hardlinks inside the source directory (never scans the filesystem)
 - `--no-hardlink-scan` - Never scan the filesystem for hardlinks outside the source (use on slow/incompatible filesystems like NTFS); links inside the source are still preserved
 - `-f, --force` - Overwrite existing destination files (directories are never replaced)
+- `-i, --interactive` - Ask before overwriting; no answer means no (not with `-f`)
+- `-b, --backup` - Rename an existing destination file to `NAME~` before overwriting it
+- `-S, --suffix SUFFIX` - Backup suffix (default `~`)
+- `-u, --update` - Overwrite only if the source is newer; otherwise leave it in place
 - `--json` - Print only a JSON report on stdout (warnings and errors still go to stderr)
 - `--version` - Show version information
 
@@ -104,8 +108,21 @@ logs a warning, leaves the source in place and continues with everything else:
 WARNING - Destination exists, skipped: /mnt/hdd/movie/file.mkv (use --force to overwrite)
 ```
 
-Use `--force` to overwrite files. A directory is never replaced by a file (or vice
-versa), even with `--force`. Moving into an existing directory merges the two trees.
+To replace existing files, like `mv`:
+
+| Option | Behaviour on an existing destination file |
+|--------|-------------------------------------------|
+| *(none)* | skipped with a warning, source left in place (exit status 2) |
+| `-f` | replaced |
+| `-b` | renamed to `NAME~` (or `-S` suffix), then replaced; if the replacement fails the backup is put back |
+| `-u` | replaced only if the source is newer; otherwise the source stays where it is and the entry is reported as *up to date* (not a conflict, exit status 0) |
+| `-i` | asks on the terminal; "no" or no answer skips it (one question per hardlink group) |
+
+`-b` and `-u` can be combined with each other and with `-f` or `-i`. A hardlink group
+is all-or-nothing: if any of its destinations is skipped, none is replaced. A
+directory is never replaced by a file (or vice versa), whatever the options.
+
+Moving into an existing directory merges the two trees.
 On the same filesystem the merge uses `rename` only: subdirectories missing at the
 destination are moved in one step, existing ones are merged entry by entry, and no
 data is ever copied.

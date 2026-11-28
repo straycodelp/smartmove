@@ -1,12 +1,12 @@
 """
-Same-filesystem merge
+Same-filesystem moves
 
-Moves a directory into an existing directory on the same filesystem using
-rename(2) only: no data is copied, inodes (and so hardlinks) are unchanged.
-A subdirectory missing at the destination is renamed as a whole; one that
-exists is merged recursively. Conflicts follow the same rules as everywhere
-else: skip with a warning, replace files only with ``force``, never replace
-a directory.
+Everything on one filesystem is done with rename(2) only: no data is copied,
+inodes (and so hardlinks) are unchanged. Moving onto a missing destination is
+a single rename, also for a whole directory. Moving a directory onto an
+existing directory merges them: a subdirectory missing at the destination is
+renamed as a whole, an existing one is merged recursively. Existing files are
+handled by the ConflictPolicy; a directory is never replaced.
 """
 
 from __future__ import annotations
@@ -17,24 +17,42 @@ import os
 import stat
 from pathlib import Path
 
+from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
-from smartmove.core.transfer import DestinationConflict, rename_no_clobber
+from smartmove.core.transfer import (
+    DestinationConflict,
+    rename_no_clobber,
+    rename_replacing,
+)
 
 logger = logging.getLogger(__name__)
 
 
-class SameFilesystemMerge:
-    def __init__(self, source, dest, force, dry_run, report: MoveReport, print_action):
+class CrossDeviceRename(Exception):
+    """rename(2) of the top-level source refused with EXDEV (e.g. bind mounts)"""
+
+
+class SameFilesystemMove:
+    def __init__(
+        self,
+        source,
+        dest,
+        policy: ConflictPolicy,
+        dry_run: bool,
+        report: MoveReport,
+        print_action,
+    ):
         self.source = Path(source)
         self.dest = Path(dest)
-        self.force = force
+        self.policy = policy
         self.dry_run = dry_run
         self.report = report
         self._print_action = print_action
         self._merged_dirs = []  # source dirs whose contents were merged
 
     def run(self) -> bool:
-        self._merge_dir(self.source, self.dest)
+        source_is_dir = stat.S_ISDIR(os.lstat(self.source).st_mode)
+        self._move_entry(self.source, self.dest, source_is_dir)
         if not self.dry_run:
             self._remove_emptied_dirs()
         return self.report.ok
@@ -49,10 +67,10 @@ class SameFilesystemMerge:
             self._fail(src_dir, f"Cannot read directory, left in place: {e.strerror}")
             return
         for name, src_is_dir in entries:
-            self._merge_entry(src_dir / name, dst_dir / name, src_is_dir)
+            self._move_entry(src_dir / name, dst_dir / name, src_is_dir)
         self._merged_dirs.append(src_dir)
 
-    def _merge_entry(self, src: Path, dst: Path, src_is_dir: bool) -> None:
+    def _move_entry(self, src: Path, dst: Path, src_is_dir: bool) -> None:
         try:
             dst_st = os.lstat(dst)
         except FileNotFoundError:
@@ -67,26 +85,54 @@ class SameFilesystemMerge:
                     dst, "Cannot replace a directory with a file or vice versa", False
                 )
             )
-        elif self.force:
-            self._rename(src, dst, False, replace=True)
         else:
-            self._skip(DestinationConflict(dst, "Destination exists", True))
+            self._resolve_existing_file(src, dst, dst_st)
+
+    def _resolve_existing_file(self, src: Path, dst: Path, dst_st) -> None:
+        if self.policy.backup and self._backup_blocked(dst):
+            return
+        decision = self.policy.decide(os.lstat(src), [(dst, dst_st)])
+        if decision is Decision.UP_TO_DATE:
+            self.report.up_to_date.append(dst)
+            self._print_action(f"Up to date, left in place: {src}")
+        elif decision is Decision.SKIP:
+            self._skip(
+                DestinationConflict(
+                    dst, self.policy.skip_reason, not self.policy.interactive
+                )
+            )
+        else:
+            self._rename(src, dst, False, replace=True)
+
+    def _backup_blocked(self, dst: Path) -> bool:
+        backup = self.policy.backup_path(dst)
+        if backup.is_dir() and not backup.is_symlink():
+            self._skip(DestinationConflict(backup, "Backup path is a directory", False))
+            return True
+        return False
 
     def _rename(self, src: Path, dst: Path, is_dir: bool, replace=False) -> None:
         action = f"{src} → {dst}"
         if self.dry_run:
-            self._print_action(f"Would move: {action}")
+            verb = "Would replace" if replace else "Would move"
+            self._print_action(f"{verb}: {action}")
             self.report.entries_moved += 1
             return
         try:
             if replace:
-                os.replace(src, dst)
+                backup = rename_replacing(src, dst, self.policy.backup_suffix)
+                self.report.backups_created += int(backup is not None)
             else:
                 rename_no_clobber(src, dst, is_dir)
         except FileExistsError:
             self._skip(DestinationConflict(dst, "Destination exists", True))
             return
+        except DestinationConflict as conflict:
+            self._skip(conflict)
+            return
         except OSError as e:
+            if e.errno == errno.EXDEV and src == self.source:
+                raise CrossDeviceRename() from e
             hint = " (crosses a mount point)" if e.errno == errno.EXDEV else ""
             self._fail(src, f"Move failed{hint}, source kept: {e}")
             return
@@ -100,7 +146,7 @@ class SameFilesystemMerge:
                 directory.rmdir()
                 self._print_action(f"✓ Removed empty directory: {directory}")
             except OSError:
-                pass  # still holds skipped or failed entries
+                pass  # still holds skipped, up-to-date or failed entries
 
     def _skip(self, conflict: DestinationConflict) -> None:
         hint = " (use --force to overwrite)" if conflict.forceable else ""

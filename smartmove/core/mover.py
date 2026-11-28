@@ -6,24 +6,18 @@ Main orchestrator for file moving operations.
 
 from __future__ import annotations
 
-import errno
 import logging
 import os
-import stat
 from datetime import datetime
 from pathlib import Path
 
 from smartmove.core.filesystem import CrossFilesystemMover
-from smartmove.core.merge import SameFilesystemMerge
+from smartmove.core.merge import CrossDeviceRename, SameFilesystemMove
+from smartmove.core.policy import ConflictPolicy
 from smartmove.core.report import MoveReport
-from smartmove.core.transfer import DestinationConflict, rename_no_clobber
 from smartmove.utils import DirectoryManager
 
 logger = logging.getLogger(__name__)
-
-
-class _NeedsCrossFilesystemMove(Exception):
-    """rename(2) refused with EXDEV (e.g. bind mounts of the same device)"""
 
 
 class FileMover:
@@ -41,6 +35,11 @@ class FileMover:
         no_hardlink_scan=False,
         source_scope=False,
         force=False,
+        backup=False,
+        backup_suffix="~",
+        update=False,
+        interactive=False,
+        ask=None,
     ):
         self.source_path = Path(source_path)
         self.dest_path = Path(dest_path)
@@ -60,7 +59,14 @@ class FileMover:
         self.show_progress = show_progress
         self.no_hardlink_scan = no_hardlink_scan
         self.source_scope = source_scope
-        self.force = force
+        self.policy = ConflictPolicy(
+            force=force,
+            backup=backup,
+            update=update,
+            interactive=interactive,
+            suffix=backup_suffix,
+            ask=self._dry_run_ask(ask) if dry_run else ask,
+        )
         self.report = MoveReport(
             source=str(self.source_path),
             destination=str(self.dest_path),
@@ -75,6 +81,15 @@ class FileMover:
                 f"Destination parent directory does not exist: {self.dest_path.parent}\n"
                 f"Use -p to create parent directories"
             )
+
+    def _dry_run_ask(self, ask):
+        """In a dry run nothing is replaced: show the question, assume yes"""
+
+        def preview(question):
+            self._print_action(f"Would ask: {question}?")
+            return True
+
+        return preview if ask is not None else None
 
     def _print_action(self, message):
         """Print action with timestamp unless quiet mode"""
@@ -103,82 +118,17 @@ class FileMover:
             logger.debug(f"Could not detect filesystem devices: {e}")
             return False
 
-    def _skip(self, conflict):
-        hint = " (use --force to overwrite)" if conflict.forceable else ""
-        logger.warning(f"{conflict.reason}, skipped: {conflict.path}{hint}")
-        self.report.skip(conflict.path, conflict.reason)
-        self._print_action(
-            f"{'Would skip' if self.dry_run else 'Skipped'}: {conflict.path}"
-        )
-        return False
-
-    def _same_fs_conflict(self):
-        """Return a DestinationConflict for the same-filesystem case, or None"""
-        try:
-            dest_st = os.lstat(self.dest_path)
-        except FileNotFoundError:
-            return None
-        if self._source_is_directory() or stat.S_ISDIR(dest_st.st_mode):
-            return DestinationConflict(
-                self.dest_path,
-                "Cannot replace a directory with a file or vice versa",
-                False,
-            )
-        if not self.force:
-            return DestinationConflict(self.dest_path, "Destination exists", True)
-        return None
-
-    def _dest_is_existing_directory(self):
-        try:
-            return stat.S_ISDIR(os.lstat(self.dest_path).st_mode)
-        except FileNotFoundError:
-            return False
-
     def _simple_move(self):
         """Same-filesystem move via rename(2): hardlinks stay intact"""
-        if self._source_is_directory() and self._dest_is_existing_directory():
-            self.report.method = "rename"
-            return SameFilesystemMerge(
-                self.source_path,
-                self.dest_path,
-                self.force,
-                self.dry_run,
-                self.report,
-                self._print_action,
-            ).run()
-        conflict = self._same_fs_conflict()
-        if conflict is not None:
-            return self._skip(conflict)
-
-        action = f"{self.source_path} → {self.dest_path}"
         self.report.method = "rename"
-        if self.dry_run:
-            self._print_action(f"Would move: {action}")
-            self.report.entries_moved = 1
-            return True
-        try:
-            self._rename_no_clobber()
-        except FileExistsError:
-            return self._skip(
-                DestinationConflict(self.dest_path, "Destination exists", True)
-            )
-        except OSError as e:
-            if e.errno == errno.EXDEV:
-                raise _NeedsCrossFilesystemMove() from e
-            logger.error(f"Move failed: {action}: {e}")
-            self.report.fail(self.source_path, str(e))
-            return False
-        self._print_action(f"✓ Moved: {action}")
-        self.report.entries_moved = 1
-        return True
-
-    def _rename_no_clobber(self):
-        if self.force and os.path.lexists(self.dest_path):
-            os.replace(self.source_path, self.dest_path)
-        else:
-            rename_no_clobber(
-                self.source_path, self.dest_path, self._source_is_directory()
-            )
+        return SameFilesystemMove(
+            self.source_path,
+            self.dest_path,
+            self.policy,
+            self.dry_run,
+            self.report,
+            self._print_action,
+        ).run()
 
     def _cross_filesystem_move(self):
         cross_mover = CrossFilesystemMover(
@@ -191,7 +141,7 @@ class FileMover:
             self.show_progress,
             no_hardlink_scan=self.no_hardlink_scan,
             source_scope=self.source_scope,
-            force=self.force,
+            policy=self.policy,
             report=self.report,
         )
         if self._source_is_directory():
@@ -216,7 +166,7 @@ class FileMover:
             logger.debug("Using simple move for same filesystem")
             try:
                 success = self._simple_move()
-            except _NeedsCrossFilesystemMove:
+            except CrossDeviceRename:
                 logger.info("rename refused across mounts, copying instead")
                 self.report.method = "copy"
                 success = self._cross_filesystem_move()

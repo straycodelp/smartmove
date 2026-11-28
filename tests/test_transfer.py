@@ -4,7 +4,12 @@ import os
 
 import pytest
 
-from smartmove.core.transfer import DestinationConflict, check_destination, commit
+from smartmove.core.transfer import (
+    DestinationConflict,
+    check_destination,
+    commit,
+    undo_commit,
+)
 
 
 def test_missing_destination_with_existing_parent_is_fine(tmp_path):
@@ -61,6 +66,49 @@ def test_commit_never_clobbers_without_force(tmp_path):
         commit(temp, final, force=False)
     assert final.read_text() == "old"
 
-    assert commit(temp, final, force=True) is True
+    assert commit(temp, final, force=True).replaced is True
     assert final.read_text() == "new"
     assert [p.name for p in tmp_path.iterdir() if ".smartmove" in p.name] == []
+
+
+def test_commit_with_backup_and_undo_restores_original(tmp_path):
+    temp = tmp_path / "temp"
+    temp.write_text("new")
+    final = tmp_path / "final"
+    final.write_text("old")
+
+    committed = commit(temp, final, force=True, backup_suffix="~")
+
+    assert final.read_text() == "new"
+    assert (tmp_path / "final~").read_text() == "old"
+    assert committed.backup == tmp_path / "final~"
+
+    undo_commit(committed)
+
+    assert final.read_text() == "old"
+    assert not (tmp_path / "final~").exists()
+
+
+def test_undo_of_new_entry_removes_it(tmp_path):
+    temp = tmp_path / "temp"
+    temp.write_text("new")
+    committed = commit(temp, tmp_path / "final", force=False)
+
+    undo_commit(committed)
+
+    assert not (tmp_path / "final").exists()
+    assert temp.read_text() == "new"
+
+
+def test_backup_never_replaces_a_directory(tmp_path):
+    temp = tmp_path / "temp"
+    temp.write_text("new")
+    final = tmp_path / "final"
+    final.write_text("old")
+    (tmp_path / "final~").mkdir()
+
+    with pytest.raises(DestinationConflict):
+        commit(temp, final, force=True, backup_suffix="~")
+
+    assert final.read_text() == "old"
+    assert (tmp_path / "final~").is_dir()
