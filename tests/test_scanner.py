@@ -7,6 +7,7 @@ import pytest
 from smartmove.core.scanner import inode_key, scan_source
 
 
+@pytest.mark.spec("SAFE-09")
 def test_counts_entries_and_dedupes_hardlinked_bytes(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / "a").write_bytes(b"x" * 100)
@@ -27,6 +28,7 @@ def test_counts_entries_and_dedupes_hardlinked_bytes(tmp_path):
     assert scan.incomplete_groups == 0
 
 
+@pytest.mark.spec("LINK-04")
 def test_group_with_links_outside_is_incomplete(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
@@ -41,6 +43,7 @@ def test_group_with_links_outside_is_incomplete(tmp_path):
     assert scan.incomplete_groups == 1
 
 
+@pytest.mark.spec("OPER-05")
 def test_directory_symlinks_are_not_followed(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
@@ -57,6 +60,7 @@ def test_directory_symlinks_are_not_followed(tmp_path):
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read any directory")
+@pytest.mark.spec("ENTRY-04")
 def test_unreadable_subdirectory_is_skipped_not_fatal(tmp_path):
     (tmp_path / "ok.txt").write_text("ok")
     locked = tmp_path / "locked"

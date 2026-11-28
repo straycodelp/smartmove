@@ -115,6 +115,46 @@ OPTION_SETS = [
 ]
 
 
+# Rules of docs/SPEC.md each part of a case exercises (see test_spec_coverage)
+ALWAYS_RULES = ("OPER-01", "ENTRY-05", "SAFE-06", "SAFE-07", "SAFE-08", "EXIT-01")
+TOPOLOGY_RULES = {
+    "same-fs": ("METHOD-01", "META-06", "LINK-03"),
+    "cross-fs": ("METHOD-02", "META-01", "META-02", "META-03", "LINK-02", "SAFE-03"),
+}
+SOURCE_RULES = {
+    "dir": ("ENTRY-01", "ENTRY-02", "ENTRY-06", "OPER-05"),
+    "file": ("ENTRY-01",),
+    "symlink": ("ENTRY-01", "OPER-05"),
+}
+DESTINATION_RULES = {
+    "empty-dir": ("CONFL-02",),
+    "older-file": ("CONFL-02", "CONFL-03"),
+    "newer-file": ("CONFL-02", "CONFL-03"),
+    "hardlink-member": ("CONFL-02", "CONFL-03"),
+    "file-for-symlink": ("CONFL-02", "CONFL-03"),
+    "dir-for-file": ("CONFL-01", "EXIT-02"),
+    "file-for-dir": ("CONFL-01", "EXIT-02"),
+    "backup-name-is-dir": ("CONFL-05",),
+    "backup-name-is-file": ("CONFL-05",),
+    "target-is-file": ("CONFL-01", "EXIT-02"),
+}
+
+
+def _option_rules(opts, topology):
+    rules = ["CONFL-03"] if not (opts.force or opts.backup or opts.update) else []
+    rules += ["CONFL-04"] if opts.force else []
+    rules += ["CONFL-05"] if opts.backup else []
+    rules += ["CONFL-06"] if opts.update else []
+    rules += ["CONFL-08"] if sum([opts.force, opts.backup, opts.update]) > 1 else []
+    rules += ["CONFL-07"] if opts.interactive is not None else []
+    if opts.verify:
+        rules.append("VERIFY-02" if topology == "same-fs" else "VERIFY-01")
+    if opts.dry_run:
+        rules += ["DRY-01", "DRY-02"]
+        rules += ["DRY-03"] if opts.interactive is not None else []
+    return rules
+
+
 def _cases():
     for topology, (kind, (name, tree, destinations)) in itertools.product(
         ("same-fs", "cross-fs"), SOURCES.items()
@@ -124,8 +164,21 @@ def _cases():
         ):
             opts = Options(**{**opts.__dict__, "dry_run": dry})
             case_id = f"{topology}-{kind}-{dest_name}-{opts.label}"
+            rules = {
+                *ALWAYS_RULES,
+                *TOPOLOGY_RULES[topology],
+                *SOURCE_RULES[kind],
+                *DESTINATION_RULES.get(dest_name, ()),
+                *_option_rules(opts, topology),
+            }
             yield pytest.param(
-                topology, name, tree, destinations[dest_name], opts, id=case_id
+                topology,
+                name,
+                tree,
+                destinations[dest_name],
+                opts,
+                id=case_id,
+                marks=pytest.mark.spec(*sorted(rules)),
             )
 
 

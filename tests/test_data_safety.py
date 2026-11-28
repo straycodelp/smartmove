@@ -48,6 +48,7 @@ def leftovers(root: Path):
 
 
 class TestDirectories:
+    @pytest.mark.spec("ENTRY-01", "ENTRY-05")
     def test_empty_directories_are_recreated_not_lost(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -63,6 +64,7 @@ class TestDirectories:
         assert (dest / "a" / "f.txt").read_text() == "data"
         assert not src.exists()
 
+    @pytest.mark.spec("ENTRY-01")
     def test_empty_source_directory_is_moved(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "nothing"
@@ -73,6 +75,7 @@ class TestDirectories:
         assert (dst_base / "nothing").is_dir()
         assert not src.exists()
 
+    @pytest.mark.spec("META-02")
     def test_metadata_of_directory_created_early_for_a_hardlink(self, cross_fs):
         """A link in a not-yet-walked subdir creates its parent ahead of the walk"""
         src_base, dst_base = cross_fs
@@ -89,6 +92,7 @@ class TestDirectories:
         assert stat.S_IMODE(zsub.st_mode) == 0o750
         assert zsub.st_mtime_ns == PAST_MTIME_NS
 
+    @pytest.mark.spec("META-02")
     def test_directory_mode_and_mtime_preserved(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "meta"
@@ -115,6 +119,7 @@ class TestDirectories:
 
 
 class TestSymlinks:
+    @pytest.mark.spec("ENTRY-01", "OPER-05")
     def test_symlinks_are_recreated_as_symlinks(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "links"
@@ -141,6 +146,7 @@ class TestSymlinks:
         assert (dest / "sub" / "inner.txt").read_text() == "inner"
         assert not src.exists() and not src.is_symlink()
 
+    @pytest.mark.spec("OPER-05")
     def test_single_symlink_source_moves_the_link(self, cross_fs):
         src_base, dst_base = cross_fs
         (src_base / "real.txt").write_text("real")
@@ -154,6 +160,7 @@ class TestSymlinks:
         assert not link.is_symlink()
         assert (src_base / "real.txt").read_text() == "real"
 
+    @pytest.mark.spec("OPER-05", "ENTRY-01")
     def test_single_broken_symlink_source_is_moved(self, cross_fs):
         src_base, dst_base = cross_fs
         link = src_base / "dangling"
@@ -166,6 +173,7 @@ class TestSymlinks:
 
 
 class TestSpecialFiles:
+    @pytest.mark.spec("ENTRY-02", "META-03")
     def test_fifo_is_recreated(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "fifo_tree"
@@ -180,6 +188,7 @@ class TestSpecialFiles:
         assert stat.S_IMODE(dest_pipe.lstat().st_mode) == 0o640
         assert not src.exists()
 
+    @pytest.mark.spec("ENTRY-03")
     def test_socket_is_left_in_place_and_reported(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "sock_tree"
@@ -244,6 +253,7 @@ def _truncate_destination(real, src, dst):
 
 
 class TestFailureHandling:
+    @pytest.mark.spec("SAFE-02", "EXIT-03")
     def test_failed_file_keeps_source_and_operation_fails(self, cross_fs, monkeypatch):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -265,6 +275,7 @@ class TestFailureHandling:
         [_partial_then_fail, _modify_source_during_copy, _truncate_destination],
         ids=["partial-write", "source-changed", "size-mismatch"],
     )
+    @pytest.mark.spec("SAFE-01", "SAFE-02")
     def test_single_file_integrity_faults_keep_source(
         self, cross_fs, monkeypatch, fault
     ):
@@ -282,6 +293,7 @@ class TestFailureHandling:
         assert not (dst_base / "file.bin").exists(), "no partial destination"
         assert leftovers(dst_base) == []
 
+    @pytest.mark.spec("LINK-02", "SAFE-02")
     def test_hardlink_group_fault_keeps_all_links(self, cross_fs, monkeypatch):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -300,6 +312,7 @@ class TestFailureHandling:
         assert leftovers(dst_base) == []
 
     @pytest.mark.skipif(os.geteuid() == 0, reason="root can read any directory")
+    @pytest.mark.spec("ENTRY-04")
     def test_unreadable_subdirectory_is_reported_not_ignored(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -316,6 +329,7 @@ class TestFailureHandling:
         assert (locked / "secret.txt").read_text() == "keep me"
         assert (dst_base / "tree" / "good.txt").read_text() == "good"
 
+    @pytest.mark.spec("LINK-02", "REMOVED-02")
     def test_no_hardlink_scan_still_moves_every_link(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -329,6 +343,7 @@ class TestFailureHandling:
         assert (dst_base / "tree" / "h2").read_text() == "linked"
         assert not src.exists()
 
+    @pytest.mark.spec("EXIT-03", "ENTRY-03")
     def test_cli_exit_code_nonzero_on_failure(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -378,6 +393,7 @@ class SyncSpy:
 
 
 class TestDurability:
+    @pytest.mark.spec("SAFE-03")
     def test_destination_synced_before_source_unlinked(self, cross_fs, monkeypatch):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -397,6 +413,7 @@ class TestDurability:
             between = spy.events[committed:unlinked]
             assert ("sync", dest_dev) in between, rel
 
+    @pytest.mark.spec("SAFE-03")
     def test_sync_is_batched_not_per_file(self, cross_fs, monkeypatch):
         src_base, dst_base = cross_fs
         src = src_base / "many"
@@ -410,6 +427,7 @@ class TestDurability:
         assert 1 <= spy.sync_count <= 2
         assert len(list((dst_base / "many").iterdir())) == 200
 
+    @pytest.mark.spec("SAFE-03", "SAFE-05")
     def test_sync_failure_keeps_sources(self, cross_fs, monkeypatch):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -435,6 +453,7 @@ class TestHardlinkNames:
         ["line\nbreak.txt", os.fsdecode(b"caf\xe9-latin1.txt"), "spaces  and\ttab"],
         ids=["newline", "non-utf8", "whitespace"],
     )
+    @pytest.mark.spec("ENTRY-06", "LINK-02")
     def test_hardlink_group_with_unusual_names(self, cross_fs, name):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -468,6 +487,7 @@ class TestConflictsCrossFilesystem:
         (dest / "a.txt").write_text("old")
         return src, dest
 
+    @pytest.mark.spec("CONFL-03", "OUT-01")
     def test_existing_file_is_skipped_with_warning(self, cross_fs, caplog):
         src, dest = self._tree_with_conflict(cross_fs)
 
@@ -481,6 +501,7 @@ class TestConflictsCrossFilesystem:
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert any("--force" in r.getMessage() for r in warnings)
 
+    @pytest.mark.spec("CONFL-04")
     def test_force_overwrites(self, cross_fs):
         src, dest = self._tree_with_conflict(cross_fs)
 
@@ -489,6 +510,7 @@ class TestConflictsCrossFilesystem:
         assert (dest / "a.txt").read_text() == "new"
         assert not src.exists()
 
+    @pytest.mark.spec("DRY-01")
     def test_dry_run_reports_conflict_and_touches_nothing(self, cross_fs, capsys):
         src, dest = self._tree_with_conflict(cross_fs)
 
@@ -500,6 +522,7 @@ class TestConflictsCrossFilesystem:
         out = capsys.readouterr().out
         assert "skip" in out.lower()
 
+    @pytest.mark.spec("CONFL-03", "CONFL-04")
     def test_single_file_conflict(self, cross_fs):
         src_base, dst_base = cross_fs
         (src_base / "f.txt").write_text("new")
@@ -513,6 +536,7 @@ class TestConflictsCrossFilesystem:
         assert (dst_base / "f.txt").read_text() == "new"
         assert not (src_base / "f.txt").exists()
 
+    @pytest.mark.spec("LINK-02", "CONFL-03")
     def test_hardlink_group_conflict_skips_whole_group(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -530,6 +554,7 @@ class TestConflictsCrossFilesystem:
         assert (dest / "h2").read_text() == "old"
         assert leftovers(dst_base) == []
 
+    @pytest.mark.spec("LINK-02", "CONFL-04")
     def test_hardlink_group_force_overwrites_and_links(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -546,6 +571,7 @@ class TestConflictsCrossFilesystem:
         assert (dest / "h2").read_text() == "linked"
 
     @pytest.mark.parametrize("force", [False, True])
+    @pytest.mark.spec("CONFL-01")
     def test_file_never_replaces_directory(self, cross_fs, force):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -560,6 +586,7 @@ class TestConflictsCrossFilesystem:
         assert (dest / "a.txt" / "keep").read_text() == "keep"
         assert (src / "a.txt").read_text() == "file"
 
+    @pytest.mark.spec("CONFL-01")
     def test_directory_never_replaces_file(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -574,6 +601,7 @@ class TestConflictsCrossFilesystem:
         assert (dest / "sub").read_text() == "i am a file"
         assert (src / "sub" / "f.txt").read_text() == "inner"
 
+    @pytest.mark.spec("EXIT-02", "OUT-01", "CONFL-03")
     def test_cli_conflict_warns_on_stderr_and_exits_2(self, cross_fs):
         src, dest = self._tree_with_conflict(cross_fs)
 
@@ -583,6 +611,7 @@ class TestConflictsCrossFilesystem:
         assert "--force" in result.stderr
         assert (dest / "a.txt").read_text() == "old"
 
+    @pytest.mark.spec("CONFL-04")
     def test_cli_force_flag(self, cross_fs):
         src, dest = self._tree_with_conflict(cross_fs)
 
@@ -593,6 +622,7 @@ class TestConflictsCrossFilesystem:
 
 
 class TestConflictsSameFilesystem:
+    @pytest.mark.spec("CONFL-03", "CONFL-04", "METHOD-01")
     def test_existing_file_skipped_then_forced(self, tmp_path):
         (tmp_path / "src.txt").write_text("new")
         (tmp_path / "dst.txt").write_text("old")
@@ -605,6 +635,7 @@ class TestConflictsSameFilesystem:
         assert (tmp_path / "dst.txt").read_text() == "new"
         assert not (tmp_path / "src.txt").exists()
 
+    @pytest.mark.spec("CONFL-02", "OPER-01")
     def test_existing_directory_is_merged_not_nested(self, tmp_path):
         (tmp_path / "src" / "photos").mkdir(parents=True)
         (tmp_path / "src" / "photos" / "p.jpg").write_text("new")
@@ -638,6 +669,7 @@ class TestSameFilesystemMerge:
         (dst / "sub" / "y.jpg").write_text("y")
         return src, dst
 
+    @pytest.mark.spec("CONFL-02", "METHOD-01", "LINK-03")
     def test_merge_keeps_both_trees_and_inodes(self, tmp_path):
         src, dst = self._setup(tmp_path)
         inode = (src / "new.jpg").stat().st_ino
@@ -654,6 +686,7 @@ class TestSameFilesystemMerge:
         assert (dst / "new.jpg").stat().st_nlink == 2
         assert not src.exists()
 
+    @pytest.mark.spec("CONFL-02", "CONFL-03", "ENTRY-05")
     def test_merge_conflict_is_skipped_and_rest_is_merged(self, tmp_path, caplog):
         src, dst = self._setup(tmp_path)
         (dst / "sub" / "x.jpg").write_text("existing")
@@ -666,6 +699,7 @@ class TestSameFilesystemMerge:
         assert (dst / "new.jpg").read_text() == "new"
         assert any("--force" in r.getMessage() for r in caplog.records)
 
+    @pytest.mark.spec("CONFL-04")
     def test_merge_force_replaces_files(self, tmp_path):
         src, dst = self._setup(tmp_path)
         (dst / "sub" / "x.jpg").write_text("existing")
@@ -676,6 +710,7 @@ class TestSameFilesystemMerge:
         assert not src.exists()
 
     @pytest.mark.parametrize("force", [False, True])
+    @pytest.mark.spec("CONFL-01")
     def test_merge_never_replaces_directory_with_file(self, tmp_path, force):
         src, dst = self._setup(tmp_path)
         (dst / "new.jpg").mkdir()
@@ -685,6 +720,7 @@ class TestSameFilesystemMerge:
         assert (dst / "new.jpg").is_dir()
         assert (src / "new.jpg").read_text() == "new"
 
+    @pytest.mark.spec("ENTRY-01", "METHOD-01")
     def test_merge_moves_symlinks_as_symlinks(self, tmp_path):
         src, dst = self._setup(tmp_path)
         os.symlink("new.jpg", src / "alias")
@@ -696,6 +732,7 @@ class TestSameFilesystemMerge:
         assert os.readlink(dst / "sub" / "dangling") == "nowhere"
 
     @pytest.mark.skipif(os.geteuid() == 0, reason="root can read any directory")
+    @pytest.mark.spec("ENTRY-04")
     def test_merge_reports_unreadable_subdirectory(self, tmp_path):
         src, dst = self._setup(tmp_path)
         (src / "sub" / "x.jpg").unlink()
@@ -708,6 +745,7 @@ class TestSameFilesystemMerge:
         assert (src / "sub" / "new_link.jpg").exists()
         assert (dst / "new.jpg").read_text() == "new"
 
+    @pytest.mark.spec("DRY-01")
     def test_merge_dry_run_touches_nothing(self, tmp_path, capsys):
         src, dst = self._setup(tmp_path)
         before_src = sorted(p.relative_to(src) for p in src.rglob("*"))
@@ -718,3 +756,20 @@ class TestSameFilesystemMerge:
         assert sorted(p.relative_to(src) for p in src.rglob("*")) == before_src
         assert sorted(p.relative_to(dst) for p in dst.rglob("*")) == before_dst
         assert "Would move" in capsys.readouterr().out
+
+
+@pytest.mark.spec("META-05")
+def test_sparse_files_are_written_out_in_full(cross_fs):
+    """Documented limitation: sparseness is not preserved"""
+    src_base, dst_base = cross_fs
+    sparse = src_base / "sparse.img"
+    with open(sparse, "wb") as f:
+        f.truncate(8 * 1024 * 1024)
+    if sparse.stat().st_blocks * 512 >= sparse.stat().st_size:
+        pytest.skip("source filesystem does not create sparse files")
+
+    assert move(sparse, dst_base / "sparse.img") is True
+
+    st = (dst_base / "sparse.img").stat()
+    assert st.st_size == 8 * 1024 * 1024
+    assert st.st_blocks * 512 >= st.st_size

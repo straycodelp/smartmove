@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from smartmove import cli
 from smartmove.core import CrossFilesystemMover
 from smartmove.core.report import MoveReport
@@ -305,6 +307,7 @@ class TestSmartMoveCLI(unittest.TestCase):
 
                 self.assertEqual(context.exception.code, 2)
 
+    @pytest.mark.spec("CONFL-04")
     def test_force_flag_is_passed_to_mover(self):
         """--force must reach FileMover, and default must be no overwrite"""
 
@@ -439,6 +442,7 @@ class TestSmartMoveCLI(unittest.TestCase):
                     # Check if logging level was set to DEBUG
                     self.assertEqual(logging.getLogger().level, logging.DEBUG)
 
+    @pytest.mark.spec("OUT-02")
     def test_logging_level_default(self):
         """Test default logging level"""
 
@@ -460,6 +464,7 @@ class TestSmartMoveCLI(unittest.TestCase):
                     # Warnings (e.g. skipped conflicts) must be visible by default
                     self.assertEqual(logging.getLogger().level, logging.WARNING)
 
+    @pytest.mark.spec("OUT-02")
     def test_logging_level_quiet_hides_warnings(self):
         """--quiet keeps only errors"""
 

@@ -14,6 +14,15 @@ from pathlib import Path
 
 import pytest
 
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "spec(*rule_ids): rules of docs/SPEC.md verified by this test "
+        "(checked by tests/test_spec_coverage.py)",
+    )
+
+
 # Candidate base directories that commonly live on a different device than /tmp
 _ALT_FS_CANDIDATES = ("/dev/shm", f"/run/user/{os.getuid()}", "/var/tmp")
 

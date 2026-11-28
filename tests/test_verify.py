@@ -9,6 +9,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from smartmove.core import FileMover
 from smartmove.core import filesystem as fs_module
 
@@ -46,6 +48,7 @@ def _corrupt_before_flush(monkeypatch, dest_root, name):
     return corrupted
 
 
+@pytest.mark.spec("VERIFY-01")
 def test_verify_success_reports_verified_files(cross_fs):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -60,6 +63,7 @@ def test_verify_success_reports_verified_files(cross_fs):
     assert not src.exists()
 
 
+@pytest.mark.spec("VERIFY-01", "SAFE-05")
 def test_corruption_is_detected_and_source_kept(cross_fs, monkeypatch):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -79,6 +83,7 @@ def test_corruption_is_detected_and_source_kept(cross_fs, monkeypatch):
     assert any("verif" in reason.lower() for _, reason in report.failed)
 
 
+@pytest.mark.spec("VERIFY-01")
 def test_without_verify_the_same_corruption_goes_unnoticed(cross_fs, monkeypatch):
     """Documents the trade-off: verification is what catches this"""
     src_base, dst_base = cross_fs
@@ -92,6 +97,7 @@ def test_without_verify_the_same_corruption_goes_unnoticed(cross_fs, monkeypatch
     assert not src.exists()
 
 
+@pytest.mark.spec("VERIFY-01", "SAFE-05", "CONFL-05")
 def test_failed_verification_restores_backup(cross_fs, monkeypatch):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -110,6 +116,7 @@ def test_failed_verification_restores_backup(cross_fs, monkeypatch):
     assert (src / "big.bin").exists()
 
 
+@pytest.mark.spec("VERIFY-01", "OUT-04")
 def test_cli_verify_json(cross_fs):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -134,6 +141,7 @@ def test_cli_verify_json(cross_fs):
     assert json.loads(result.stdout)["verified_files"] == 2
 
 
+@pytest.mark.spec("VERIFY-02")
 def test_verify_is_harmless_on_same_filesystem(tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "f").write_text("x")

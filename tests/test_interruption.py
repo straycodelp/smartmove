@@ -77,6 +77,7 @@ def _wait_until(predicate, timeout=60):
 @pytest.mark.parametrize(
     "stage", ["before-first-flush", "after-first-flush"], ids=lambda s: s
 )
+@pytest.mark.spec("SAFE-06", "SAFE-07", "META-02")
 def test_interrupted_move_never_loses_data(cross_fs, tmp_path, sig, stage):
     src_base, dst_base = cross_fs
     src = src_base / "tree"

@@ -56,6 +56,7 @@ def layout(request, tmp_path, cross_fs):
 
 
 class TestBackup:
+    @pytest.mark.spec("CONFL-05")
     def test_backup_keeps_the_replaced_file(self, layout):
         src, dst = layout
 
@@ -66,6 +67,7 @@ class TestBackup:
         assert (dst / "tree" / "b.txt").read_text() == "b"
         assert not src.exists()
 
+    @pytest.mark.spec("CONFL-05")
     def test_custom_suffix_and_existing_backup_is_kept(self, layout):
         """CONFL-05: an existing backup is never overwritten; numbering is used"""
         src, dst = layout
@@ -77,6 +79,7 @@ class TestBackup:
         assert (dst / "tree" / "a.txt.bak").read_text() == "older"
         assert (dst / "tree" / "a.txt.~1~").read_text() == "old"
 
+    @pytest.mark.spec("CONFL-05")
     def test_backup_name_taken_by_a_directory_uses_the_next_number(self, layout):
         """CONFL-05: whatever takes NAME~, it is left alone"""
         src, dst = layout
@@ -94,6 +97,7 @@ class TestBackup:
 
 
 class TestUpdate:
+    @pytest.mark.spec("CONFL-06", "EXIT-01")
     def test_newer_destination_is_kept_and_not_a_conflict(self, layout):
         src, dst = layout
         os.utime(dst / "tree" / "a.txt", (NEW + 10, NEW + 10))
@@ -107,6 +111,7 @@ class TestUpdate:
         assert mover.report.exit_code == 0
         assert mover.report.up_to_date == [dst / "tree" / "a.txt"]
 
+    @pytest.mark.spec("CONFL-06")
     def test_older_destination_is_replaced(self, layout):
         src, dst = layout
 
@@ -115,6 +120,7 @@ class TestUpdate:
         assert (dst / "tree" / "a.txt").read_text() == "new"
         assert not src.exists()
 
+    @pytest.mark.spec("CONFL-08")
     def test_update_with_backup(self, layout):
         src, dst = layout
 
@@ -127,6 +133,7 @@ class TestInteractive:
     @pytest.mark.parametrize(
         "answer, replaced, code", [("y\n", True, 0), ("n\n", False, 2), ("", False, 2)]
     )
+    @pytest.mark.spec("CONFL-07")
     def test_cli_prompts_on_conflict(self, layout, answer, replaced, code):
         src, dst = layout
 
@@ -138,6 +145,7 @@ class TestInteractive:
         assert (dst / "tree" / "a.txt").read_text() == expected
         assert (dst / "tree" / "b.txt").read_text() == "b"
 
+    @pytest.mark.spec("CONFL-07", "EXIT-03")
     def test_force_and_interactive_are_exclusive(self, layout):
         src, dst = layout
 
@@ -156,6 +164,7 @@ class TestHardlinkGroups:
         _write(dst_base / "tree" / "h2", "old", OLD)
         return src, dst_base
 
+    @pytest.mark.spec("CONFL-05", "LINK-02")
     def test_backup_in_a_hardlink_group(self, cross_fs):
         src, dst = self._group(cross_fs)
 
@@ -166,6 +175,7 @@ class TestHardlinkGroups:
             dst / "tree" / "h2"
         ).stat().st_ino
 
+    @pytest.mark.spec("CONFL-05", "SAFE-05")
     def test_failed_group_commit_restores_the_backup(self, cross_fs, monkeypatch):
         """Deterministic order: files of a directory are walked before its
         subdirectories, so h2 (whose destination exists) is committed first,
@@ -196,6 +206,7 @@ class TestHardlinkGroups:
         assert (src / "h2").stat().st_nlink == 2
 
 
+@pytest.mark.spec("OUT-04", "CONFL-08")
 def test_json_reports_backups_and_up_to_date(cross_fs):
     src_base, dst_base = cross_fs
     src = src_base / "tree"

@@ -52,6 +52,7 @@ class TestBackupNeverClobbersThisRun:
             src.rmdir()
         pytest.skip("cannot get x~ listed before x on this filesystem")
 
+    @pytest.mark.spec("CONFL-09")
     def test_cross_filesystem(self, cross_fs):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -70,6 +71,7 @@ class TestBackupNeverClobbersThisRun:
 class TestSourceChangedBeforeDeletion:
     """Review #2: a source modified after its copy must not be deleted"""
 
+    @pytest.mark.spec("SAFE-04")
     def test_append_after_copy(self, cross_fs, monkeypatch):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -90,6 +92,7 @@ class TestSourceChangedBeforeDeletion:
         assert (src / "log.txt").read_text() == "v1 + v2 written after the copy"
         assert not (dst_base / "tree" / "log.txt").exists(), "stale copy removed"
 
+    @pytest.mark.spec("SAFE-04")
     def test_replaced_by_rename_after_copy(self, cross_fs, monkeypatch):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -113,6 +116,7 @@ class TestNeverOverwriteWhatThisRunMoved:
     """Review #3: like mv, never overwrite a file created earlier in the same run"""
 
     @pytest.mark.parametrize("flag", ["-f", "-u", "-b"])
+    @pytest.mark.spec("CONFL-09")
     def test_two_sources_with_the_same_name(self, cross_fs, flag):
         src_base, dst_base = cross_fs
         for d, text in (("d1", "first"), ("d2", "second")):
@@ -128,6 +132,7 @@ class TestNeverOverwriteWhatThisRunMoved:
         contents = all_contents(src_base, dst_base)
         assert "first" in contents and "second" in contents, "data lost"
 
+    @pytest.mark.spec("CONFL-09")
     def test_same_filesystem(self, tmp_path):
         for d, text in (("d1", "first"), ("d2", "second")):
             (tmp_path / d).mkdir()
@@ -143,6 +148,7 @@ class TestNeverOverwriteWhatThisRunMoved:
         assert "first" in contents and "second" in contents, "data lost"
 
 
+@pytest.mark.spec("CONFL-06", "EXIT-01")
 def test_single_file_update_up_to_date_exits_0(cross_fs):
     """Review #4"""
     src_base, dst_base = cross_fs
@@ -157,6 +163,7 @@ def test_single_file_update_up_to_date_exits_0(cross_fs):
     assert (dst_base / "f").read_text() == "newer destination"
 
 
+@pytest.mark.spec("SAFE-01")
 def test_temporary_copy_is_never_readable_by_others(cross_fs, monkeypatch):
     """Review #6: a 0600 file must not be world-readable while being copied"""
     src_base, dst_base = cross_fs
@@ -183,6 +190,7 @@ def test_temporary_copy_is_never_readable_by_others(cross_fs, monkeypatch):
     assert stat.S_IMODE((dst_base / "tree" / "secret").stat().st_mode) == 0o600
 
 
+@pytest.mark.spec("CONFL-10")
 def test_merge_onto_another_link_of_the_same_file(tmp_path):
     """Review (low): rename onto the same inode is a silent no-op"""
     (tmp_path / "src").mkdir()
@@ -200,6 +208,7 @@ def test_merge_onto_another_link_of_the_same_file(tmp_path):
 
 
 @pytest.mark.parametrize("operands", [("-t", "", "{f}"), ("{f}", ""), ("", "{d}")])
+@pytest.mark.spec("OPER-06", "SAFE-08")
 def test_empty_operand_is_rejected(tmp_path, operands):
     """As root, `-t ''` used to become `/` and moved the file to the root dir"""
     name = f"smartmove-empty-operand-{os.getpid()}"
@@ -218,6 +227,7 @@ class TestRollbackAfterFlushProblems:
     """Review #7: what happens when something fails after the copy was committed"""
 
     @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+    @pytest.mark.spec("SAFE-05", "VERIFY-01")
     def test_read_only_source_directory_does_not_block_rollback(
         self, cross_fs, monkeypatch
     ):
@@ -249,6 +259,7 @@ class TestRollbackAfterFlushProblems:
         assert (src / "ro" / "f.bin").read_bytes() == b"data" * 1000
         assert not (dst_base / "tree" / "ro" / "f.bin").exists(), "bad copy removed"
 
+    @pytest.mark.spec("SAFE-05")
     def test_sync_failure_restores_backup(self, cross_fs, monkeypatch):
         src_base, dst_base = cross_fs
         src = src_base / "tree"
@@ -273,6 +284,7 @@ class TestRollbackAfterFlushProblems:
 class TestHardlinksAcrossSources:
     """Review #8: a link inside another source of the same call goes with it"""
 
+    @pytest.mark.spec("LINK-06")
     def test_directories(self, cross_fs):
         src_base, dst_base = cross_fs
         (src_base / "A").mkdir()
@@ -289,6 +301,7 @@ class TestHardlinksAcrossSources:
         assert (dst_base / "B" / "other").read_text() == "other"
         assert not (src_base / "A").exists() and not (src_base / "B").exists()
 
+    @pytest.mark.spec("LINK-06")
     def test_files(self, cross_fs):
         src_base, dst_base = cross_fs
         (src_base / "a").write_text("shared")
@@ -301,6 +314,7 @@ class TestHardlinksAcrossSources:
         assert not (src_base / "a").exists() and not (src_base / "b").exists()
 
 
+@pytest.mark.spec("LINK-01")
 def test_inode_collision_with_different_identity_is_not_a_hardlink(
     cross_fs, monkeypatch
 ):
@@ -354,6 +368,7 @@ def test_inode_collision_with_different_identity_is_not_a_hardlink(
 @pytest.mark.parametrize(
     "args", [("-f", "-i", "a", "b"), (), ("--no-such-option", "a", "b")]
 )
+@pytest.mark.spec("EXIT-03")
 def test_usage_errors_exit_1_not_2(args):
     """Exit status 2 means "skipped conflicts"; a usage error must not look like it"""
     result = run_cli(*args)

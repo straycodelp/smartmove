@@ -34,6 +34,14 @@ SmartMove deletes the source after copying, so **every behaviour that touches da
 is tested on real filesystems**, never only with mocks. A bug fix starts with a test
 that reproduces it and fails; the fix makes it pass.
 
+[docs/SPEC.md](docs/SPEC.md) is the specification. Every test names the rules it
+verifies with `@pytest.mark.spec("RULE-ID", ...)`. On a full run,
+`tests/test_spec_coverage.py` fails if an implemented rule has no test, if a test
+names an unknown rule, or if `--help` and the specification disagree on the
+options. To change behaviour: change the rule first, then the tests, then the code.
+The scenario matrix in `tests/scenarios/` checks every documented option against
+every documented destination state with an independent oracle (`oracle.py`).
+
 ### Test Types
 
 | File | What it covers | Needs root |

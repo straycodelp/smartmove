@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from smartmove.core import CrossFilesystemMover, FileMover
 from smartmove.core.transfer import apply_ownership
 from smartmove.utils import DirectoryManager, ProgressReporter
@@ -515,10 +517,12 @@ class TestCrossFilesystemMover(unittest.TestCase):
                     apply_ownership(dest_file, source_file.stat())
         return log.output[0]
 
+    @pytest.mark.spec("META-04")
     def test_ownership_preservation_warning_suggests_sudo(self):
         """Test that ownership warning suggests sudo when not root"""
         self.assertIn("run with sudo", self._ownership_warnings(1000).lower())
 
+    @pytest.mark.spec("META-04")
     def test_ownership_preservation_warning_no_sudo_when_root(self):
         """Test that ownership warning doesn't suggest sudo when already root"""
         warning_msg = self._ownership_warnings(0)

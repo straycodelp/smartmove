@@ -11,6 +11,8 @@ import os
 import shutil
 import subprocess
 
+import pytest
+
 from smartmove.core import FileMover
 
 
@@ -40,6 +42,7 @@ def _tree_with_internal_hardlinks(src):
             os.link(first, link)
 
 
+@pytest.mark.spec("LINK-05", "ENV-02")
 def test_no_find_when_all_hardlinks_are_inside_source(cross_fs, monkeypatch):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -56,6 +59,7 @@ def test_no_find_when_all_hardlinks_are_inside_source(cross_fs, monkeypatch):
         assert (dest / "a" / f"g{group}").stat().st_nlink == 3
 
 
+@pytest.mark.spec("OUT-02")
 def test_progress_bar_needs_no_extra_traversal(cross_fs, monkeypatch, capsys):
     src_base, dst_base = cross_fs
     src = src_base / "plain"
@@ -71,6 +75,7 @@ def test_progress_bar_needs_no_extra_traversal(cross_fs, monkeypatch, capsys):
     assert "100%" in capsys.readouterr().out, "progress total must match entries"
 
 
+@pytest.mark.spec("LINK-04", "REMOVED-02")
 def test_source_scope_never_runs_find(cross_fs, monkeypatch):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -88,6 +93,7 @@ def test_source_scope_never_runs_find(cross_fs, monkeypatch):
     assert (dst_base / "tree" / "inside").read_text() == "x"
 
 
+@pytest.mark.spec("SAFE-09")
 def test_space_check_counts_hardlinked_data_once(cross_fs, monkeypatch):
     src_base, dst_base = cross_fs
     src = src_base / "tree"

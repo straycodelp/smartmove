@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 
 def run_cli(*args):
     return subprocess.run(
@@ -25,6 +27,7 @@ def _tree(src):
     os.symlink("a.txt", src / "sym")
 
 
+@pytest.mark.spec("OUT-04", "EXIT-01")
 def test_json_reports_a_successful_cross_filesystem_move(cross_fs):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -47,6 +50,7 @@ def test_json_reports_a_successful_cross_filesystem_move(cross_fs):
     assert report["destination"] == str(dst_base / "tree")
 
 
+@pytest.mark.spec("OUT-04", "EXIT-02")
 def test_json_lists_skipped_conflicts(cross_fs):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -70,6 +74,7 @@ def test_json_lists_skipped_conflicts(cross_fs):
     assert report["entries_moved"] == 3
 
 
+@pytest.mark.spec("OUT-04", "DRY-01")
 def test_json_dry_run_counts_planned_work_and_touches_nothing(cross_fs):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -85,6 +90,7 @@ def test_json_dry_run_counts_planned_work_and_touches_nothing(cross_fs):
     assert (src / "a.txt").exists()
 
 
+@pytest.mark.spec("OUT-04", "METHOD-01")
 def test_json_same_filesystem_rename(tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "f").write_text("x")
@@ -97,6 +103,7 @@ def test_json_same_filesystem_rename(tmp_path):
     assert report["status"] == "ok"
 
 
+@pytest.mark.spec("OUT-04", "EXIT-03")
 def test_json_fatal_error_is_still_json(tmp_path):
     result = run_cli(tmp_path / "missing", tmp_path / "dst", "--json")
 
@@ -106,6 +113,7 @@ def test_json_fatal_error_is_still_json(tmp_path):
     assert "does not exist" in report["error"]
 
 
+@pytest.mark.spec("OUT-03")
 def test_human_summary_line(cross_fs):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
@@ -120,6 +128,7 @@ def test_human_summary_line(cross_fs):
     assert "0 skipped, 0 failed" in last
 
 
+@pytest.mark.spec("OUT-02")
 def test_quiet_prints_nothing_on_success(cross_fs):
     src_base, dst_base = cross_fs
     src = src_base / "tree"

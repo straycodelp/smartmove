@@ -4,8 +4,11 @@
 
 This document is normative: it defines what `smv` does. The code must follow
 it and the test suite must prove it. Every rule has an identifier; every test
-names the rules it verifies, and a rule without a test fails the build. The
-README explains and gives examples; when the two disagree, this document wins.
+names the rules it verifies with `@pytest.mark.spec("RULE-ID")`, and
+`tests/test_spec_coverage.py` fails the build when an implemented rule has no
+test, a test names an unknown rule, or `--help` and this document disagree on
+the options. The README explains and gives examples; when the two disagree,
+this document wins.
 
 **Conventions.** Rules are requirements written in the present tense: "is
 moved" means "must be moved", "never" means "must not, under any option".
@@ -54,6 +57,31 @@ the current code does not have yet; section 15 lists them.
      not a directory.
 - **OPER-07** Several sources are processed in the order given. A failure or
   conflict in one source does not stop the others.
+
+## 1b. Options
+
+Every option the command accepts, with the rules that define it.
+
+| Option | Meaning | Rules |
+|--------|---------|-------|
+| `-t`, `--target-directory DIRECTORY` | move all sources into DIRECTORY | OPER-02 |
+| `-T`, `--no-target-directory` | take DEST literally | OPER-03 |
+| `-p`, `--parents` | create missing parent or target directories | OPER-04 |
+| `-f`, `--force` | replace existing destination files | CONFL-04 |
+| `-i`, `--interactive` | ask before replacing | CONFL-07, DRY-03 |
+| `-b`, `--backup` | keep replaced files as backups | CONFL-05 |
+| `-S`, `--suffix SUFFIX` | backup suffix (default `~`) | CONFL-05 |
+| `-u`, `--update` | replace only with a newer source | CONFL-06 |
+| `--outside-links {leave,move}` | what to do with outside links (default `leave`) | LINK-04, LINK-05 |
+| `--verify` | re-read copies from disk before deleting sources | VERIFY-01, VERIFY-02 |
+| `--dry-run` | show what would be done, change nothing | DRY-01, DRY-02, DRY-03 |
+| `-v`, `--verbose` | informational messages, one line per action | OUT-02 |
+| `--debug` | debug messages (with `-v`) | OUT-02 |
+| `-q`, `--quiet` | errors only, no summary | OUT-02 |
+| `--no-progress` | no progress bar | OUT-02 |
+| `--json` | a JSON report on stdout | OUT-04 |
+| `--version` | print the version | OUT-05 |
+| `-h`, `--help` | print the options | OUT-05 |
 
 ## 2. Move strategy (METHOD)
 
@@ -142,8 +170,9 @@ the current code does not have yet; section 15 lists them.
 - **CONFL-04** `-f`: it is replaced.
 - **CONFL-05** `-b`: it is first renamed to `NAME~` (`-S SUFFIX` changes the
   suffix); if that name is taken by anything, the first free `NAME.~N~`
-  (N = 1, 2, ...) is used, so a backup never destroys anything
-  **[numbering not implemented yet]**. If the replacement or a later step of
+  (N = 1, 2, ...) is used, so a backup never destroys anything. The name
+  is claimed atomically, so a name appearing meanwhile is never overwritten.
+  If the replacement or a later step of
   the same group fails, the backup is put back.
 - **CONFL-06** `-u`: it is replaced only if the source's modification time is
   later; otherwise the source stays where it is and is reported as up to date
@@ -249,28 +278,29 @@ the current code does not have yet; section 15 lists them.
 - **ENV-02** External commands: `findmnt` and `blkid` (filesystem detection,
   used to skip the scan on filesystems without hardlinks and to warn on slow
   ones); `find` only for `--outside-links=move`.
-- **ENV-03** `syncfs` reports write-back errors from Linux 5.8; on older
-  kernels a disk error during the flush may go unnoticed.
 
-## 13. Removed options
+## 13. Removed options (REMOVED)
 
-Using a removed option is a usage error (exit 1) that names its replacement
-**[not implemented yet]**:
+Using a removed option is a usage error (exit 1) whose message says why and
+what to use instead.
 
-- `--comprehensive`: hardlinks are identified per filesystem, so a scan across
-  mounts can never find more.
-- `--source-scope` and `--no-hardlink-scan`: the default
-  `--outside-links=leave` never scans and never touches outside links.
+- **REMOVED-01** `--comprehensive` **[not implemented yet]**: hardlinks are
+  identified per filesystem, so a scan across mounts can never find more.
+- **REMOVED-02** `--source-scope` and `--no-hardlink-scan`
+  **[not implemented yet]**: the default `--outside-links=leave` never scans
+  and never touches outside links.
 
 ## 14. Not covered (known limits)
 
 - Real power loss or kernel crashes cannot be reproduced; they are simulated by
   stopping the run at every step of section 7.
 - Concurrent writers are only detected at the checks of SAFE-02 and SAFE-04.
+- `syncfs` reports write-back errors from Linux 5.8; on older kernels a disk
+  error during the flush may go unnoticed.
 - NFS, ZFS and other filesystems not available in the test environment.
 
 ## 15. Pending work
 
-Agreed but not implemented yet: CONFL-05 numbering, LINK-04 and LINK-05
+Agreed but not implemented yet: LINK-04 and LINK-05
 (`--outside-links`), DRY-02 fidelity, `outside_links` in OUT-04, EXIT-04
 status codes, section 13 removals.
