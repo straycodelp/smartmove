@@ -62,7 +62,7 @@ class FileMover:
         self.outside_links = outside_links
         self.verify = verify
         # Shared by all moves of one CLI call: never overwrite what it created
-        self.ledger = ledger if ledger is not None else RunLedger()
+        self.ledger = ledger if ledger is not None else RunLedger(dry_run=dry_run)
         self.policy = ConflictPolicy(
             force=force,
             backup=backup,
@@ -77,12 +77,14 @@ class FileMover:
             dry_run=dry_run,
         )
 
-        self.already_moved = False
+        # Moved earlier in this call (or, in a dry run, planned to be), as a
+        # hardlink of another source (LINK-06)
+        self.already_moved = (
+            normalize_path(self.source_path) in self.ledger.moved_sources
+        )
+        if self.already_moved:
+            return
         if not os.path.lexists(self.source_path):
-            if normalize_path(self.source_path) in self.ledger.moved_sources:
-                # Moved earlier in this call, as a hardlink of another source
-                self.already_moved = True
-                return
             raise ValueError(f"Source does not exist: {source_path}")
         self._check_not_onto_itself()
 

@@ -232,8 +232,9 @@ Every option the command accepts, with the rules that define it.
 
 - **DRY-01** `--dry-run` changes nothing on any filesystem.
 - **DRY-02** It reports exactly what a real run with the same options would
-  do: same actions, same conflicts, same counters and exit status
-  **[not implemented yet: CONFL-09 is not simulated]**.
+  do, assuming no I/O error occurs: same conflicts, same counters (including
+  backups and outside links) and the same exit status, also with several
+  sources that interact (same names, merged directories, shared hardlinks).
 - **DRY-03** With `-i` the questions are shown, not asked, and assumed answered
   "yes".
 
@@ -302,4 +303,4 @@ what to use instead.
 
 ## 15. Pending work
 
-Agreed but not implemented yet: DRY-02 fidelity, EXIT-04 status codes.
+Agreed but not implemented yet: EXIT-04 status codes.

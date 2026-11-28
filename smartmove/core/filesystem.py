@@ -38,6 +38,7 @@ from smartmove.core.transfer import (
     copy_special,
     copy_symlink,
     disk_digest,
+    planned_backup_name,
     remove_quietly,
     source_unchanged,
     sync_filesystem,
@@ -101,7 +102,7 @@ class CrossFilesystemMover:
         self.policy = policy if policy is not None else ConflictPolicy(force=force)
         self.force = self.policy.force
         self.verify = verify
-        self.ledger = ledger if ledger is not None else RunLedger()
+        self.ledger = ledger if ledger is not None else RunLedger(dry_run=dry_run)
         self.report = report if report is not None else MoveReport()
         self.verbose_mode = logging.getLogger().getEffectiveLevel() <= logging.INFO
 
@@ -400,6 +401,7 @@ class CrossFilesystemMover:
         if replaceable is None:
             return False
         if self.dry_run:
+            self._plan_in_dry_run(pairs, replaceable)
             self._print_planned(pairs)
             self.report.record_moved(len(pairs), self._data_size(st), len(pairs) > 1)
             self._record_outside_links(pairs)
@@ -460,6 +462,31 @@ class CrossFilesystemMover:
                 remove_quietly(temp)
                 self._untrack_temp_file(temp)
         return digest
+
+    def _plan_in_dry_run(self, pairs, replaceable):
+        """Record what a real run would create, so later checks see it (DRY-02)"""
+        for source, dest in pairs:
+            self._plan_parents(source, dest)
+            if dest in replaceable and self.policy.backup_suffix:
+                backup = planned_backup_name(
+                    dest, self.policy.backup_suffix, self.ledger, self.ledger
+                )
+                self.ledger.record(backup, source=dest)
+                self.report.backups_created += 1
+            self.ledger.record(dest, source=source)
+            self.ledger.moved_sources.add(source)
+
+    def _plan_parents(self, source, dest):
+        """Dry-run counterpart of _mirror_parents"""
+        missing = []
+        source_dir, dest_dir = source.parent, dest.parent
+        while not self.ledger.lexists(dest_dir) and dest_dir != dest_dir.parent:
+            missing.append((source_dir, dest_dir))
+            source_dir, dest_dir = source_dir.parent, dest_dir.parent
+        for source_dir, dest_dir in reversed(missing):
+            self.ledger.record(dest_dir, source=source_dir)
+            self.ledger.record_tree(dest_dir)
+            self.report.directories_created += 1
 
     @staticmethod
     def _data_size(st):
@@ -550,8 +577,9 @@ class CrossFilesystemMover:
         conflicts, existing = [], []
         for _, dest in pairs:
             try:
-                check_destination(dest, force=True)  # structural conflicts only
-                dest_st = os.lstat(dest)
+                # structural conflicts only; the ledger is the dry-run view
+                check_destination(dest, force=True, view=self.ledger)
+                dest_st = self.ledger.lstat(dest)
             except DestinationConflict as conflict:
                 conflicts.append(conflict)
                 continue
@@ -715,7 +743,11 @@ class CrossFilesystemMover:
             dest_dir = self.dest_path / root_path.relative_to(self.source_path)
             for name in entries:
                 source = root_path / name
-                if source in self.handled_paths or not os.path.lexists(source):
+                if (
+                    source in self.handled_paths
+                    or source in self.ledger.moved_sources  # with another source
+                    or not os.path.lexists(source)
+                ):
                     continue
                 dest = dest_dir / name
                 if self.move_entry(source, dest):
@@ -734,7 +766,7 @@ class CrossFilesystemMover:
         """Make sure the destination directory exists; False means skip subtree"""
         dest_dir = self.dest_path / source_dir.relative_to(self.source_path)
         try:
-            dest_st = os.lstat(dest_dir)
+            dest_st = self.ledger.lstat(dest_dir)
         except FileNotFoundError:
             dest_st = None
 
@@ -751,6 +783,8 @@ class CrossFilesystemMover:
         if self.dry_run:
             self._print_action(f"Would create directory: {dest_dir}")
             self._dirs_ok.add(source_dir)
+            self.ledger.record(dest_dir, source=source_dir)
+            self.ledger.record_tree(dest_dir)
             self.report.directories_created += 1
             return True
         try:

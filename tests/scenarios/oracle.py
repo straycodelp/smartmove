@@ -101,6 +101,7 @@ class Oracle:
             self._entry(self.source)
         exit_code = 2 if self.skipped else 0
         if self.opts.dry_run:
+            # DRY-02: nothing changes, but every counter matches the real run
             return Outcome(
                 self.src0,
                 self.dst0,
@@ -108,7 +109,7 @@ class Oracle:
                 self.entries_moved,
                 self.skipped,
                 self.up_to_date,
-                0,
+                self.backups,
                 self.hardlink_groups,
             )
         return Outcome(

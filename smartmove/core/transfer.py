@@ -47,16 +47,19 @@ def temp_path_in(directory: Path) -> Path:
     return directory / f"{TEMP_PREFIX}{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp"
 
 
-def check_destination(dest: Path, force: bool) -> None:
-    """Raise DestinationConflict if dest must not be (re)placed"""
+def check_destination(dest: Path, force: bool, view=os) -> None:
+    """Raise DestinationConflict if dest must not be (re)placed.
+
+    `view` provides stat/lstat; a dry run passes its virtual view (DRY-02).
+    """
     ancestor = dest.parent
     while True:
         try:
             # One syscall in the common case (parent exists and is a directory)
-            ancestor_is_dir = stat.S_ISDIR(os.stat(ancestor).st_mode)
+            ancestor_is_dir = stat.S_ISDIR(view.stat(ancestor).st_mode)
             break
         except (FileNotFoundError, NotADirectoryError):
-            if os.path.lexists(ancestor) or ancestor.parent == ancestor:
+            if _lexists(view, ancestor) or ancestor.parent == ancestor:
                 ancestor_is_dir = False  # e.g. a dangling symlink, or a file
                 break
             ancestor = ancestor.parent
@@ -65,13 +68,21 @@ def check_destination(dest: Path, force: bool) -> None:
             ancestor, "Destination parent is not a directory", False
         )
     try:
-        st = os.lstat(dest)
+        st = view.lstat(dest)
     except FileNotFoundError:
         return
     if stat.S_ISDIR(st.st_mode):
         raise DestinationConflict(dest, "Cannot replace a directory", False)
     if not force:
         raise DestinationConflict(dest, "Destination exists", True)
+
+
+def _lexists(view, path) -> bool:
+    try:
+        view.lstat(path)
+        return True
+    except OSError:
+        return False
 
 
 _LIBC = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
@@ -245,6 +256,14 @@ def backup_names(dest: Path, suffix: str):
     yield dest.with_name(dest.name + suffix)
     for number in range(1, MAX_BACKUP_NUMBER + 1):
         yield dest.with_name(f"{dest.name}.~{number}~")
+
+
+def planned_backup_name(dest: Path, suffix: str, view, taken) -> Path:
+    """The name take_backup() would choose; used by dry runs (DRY-02)"""
+    for candidate in backup_names(dest, suffix):
+        if candidate not in taken and not _lexists(view, candidate):
+            return candidate
+    raise DestinationConflict(dest, "No free backup name", False)
 
 
 def take_backup(dest: Path, suffix: str, taken=None) -> Path:

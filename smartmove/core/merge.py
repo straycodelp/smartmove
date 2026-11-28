@@ -22,6 +22,7 @@ from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
 from smartmove.core.transfer import (
     DestinationConflict,
+    planned_backup_name,
     rename_no_clobber,
     rename_replacing,
 )
@@ -49,7 +50,7 @@ class SameFilesystemMove:
 
         self.source = normalize_path(source)
         self.dest = normalize_path(dest)
-        self.ledger = ledger if ledger is not None else RunLedger()
+        self.ledger = ledger if ledger is not None else RunLedger(dry_run=dry_run)
         self.policy = policy
         self.dry_run = dry_run
         self.report = report
@@ -78,7 +79,7 @@ class SameFilesystemMove:
 
     def _move_entry(self, src: Path, dst: Path, src_is_dir: bool) -> None:
         try:
-            dst_st = os.lstat(dst)
+            dst_st = self.ledger.lstat(dst)  # the dry-run view in a dry run
         except FileNotFoundError:
             self._rename(src, dst, src_is_dir)
             return
@@ -129,6 +130,7 @@ class SameFilesystemMove:
         if self.dry_run:
             verb = "Would replace" if replace else "Would move"
             self._print_action(f"{verb}: {action}")
+            self._plan(src, dst, is_dir, replace)
             self.report.entries_moved += 1
             return
         try:
@@ -159,6 +161,19 @@ class SameFilesystemMove:
             self.ledger.record(dst)
         self.report.entries_moved += 1
         self._print_action(f"✓ Moved: {action}")
+
+    def _plan(self, src: Path, dst: Path, is_dir: bool, replace: bool) -> None:
+        """Record what a real run would create, so later checks see it (DRY-02)"""
+        if replace and self.policy.backup_suffix:
+            backup = planned_backup_name(
+                dst, self.policy.backup_suffix, self.ledger, self.ledger
+            )
+            self.ledger.record(backup, source=dst)
+            self.report.backups_created += 1
+        if is_dir:
+            self.ledger.record_tree(dst, source=src)
+        self.ledger.record(dst, source=src)
+        self.ledger.moved_sources.add(src)
 
     def _remove_emptied_dirs(self) -> None:
         """Merged dirs are recorded post-order, so this goes bottom-up"""

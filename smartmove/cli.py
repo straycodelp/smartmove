@@ -302,7 +302,7 @@ def run_all(args):
     """Returns (report, json_document)"""
     sources, dest, into_directory = resolve_operands(args)
     check_operands(sources, dest, into_directory, args.parents)
-    ledger = RunLedger()
+    ledger = RunLedger(dry_run=args.dry_run)
     inside_dest = into_directory or (
         Path(dest).is_dir() and not args.no_target_directory
     )

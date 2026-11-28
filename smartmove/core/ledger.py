@@ -13,13 +13,25 @@ Paths are compared as given, so callers must use normalized destination paths
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from smartmove.core import scanner
 
 
 class RunLedger:
-    def __init__(self):
+    """Also the filesystem view of a dry run (DRY-02).
+
+    In a dry run nothing is created, so every planned step is recorded here
+    with the path that stands for it (`source`), and lstat()/stat() answer as
+    the filesystem would look after those steps. In a real run they are plain
+    os.lstat()/os.stat().
+    """
+
+    def __init__(self, dry_run: bool = False):
+        self.dry_run = dry_run
+        self._virtual: dict[Path, Path] = {}  # planned entry -> what it will be
+        self._virtual_trees: dict[Path, Path] = {}  # renamed dir -> source dir
         self._entries: set[Path] = set()
         self._trees: set[Path] = set()  # directories whose whole content is new
         # Planned (source, destination) of every source of the CLI call, so a
@@ -59,12 +71,47 @@ class RunLedger:
                 return dest / path.relative_to(source)
         return None
 
-    def record(self, path: Path) -> None:
+    def record(self, path: Path, source=None) -> None:
+        """An entry created by this run; in a dry run, `source` is what it will be"""
         self._entries.add(Path(path))
+        if self.dry_run and source is not None:
+            self._virtual[Path(path)] = Path(source)
 
-    def record_tree(self, path: Path) -> None:
-        """A directory created (or renamed in) by this run, with all its content"""
+    def record_tree(self, path: Path, source=None) -> None:
+        """A directory created (or renamed in) by this run, with all its content.
+        In a dry run, `source` is the directory renamed there (its content will
+        appear under path)."""
         self._trees.add(Path(path))
+        if self.dry_run and source is not None:
+            self._virtual_trees[Path(path)] = Path(source)
+
+    # -- filesystem view ---------------------------------------------------
+
+    def _stands_for(self, path: Path):
+        """In a dry run: the real path whose metadata the planned path will have"""
+        if path in self._virtual:
+            return self._virtual[path]
+        for tree, source in self._virtual_trees.items():
+            if tree in path.parents:
+                return source / path.relative_to(tree)
+        if path in self.moved_sources:
+            raise FileNotFoundError(2, "moved earlier in this (dry) run", str(path))
+        return path
+
+    def lstat(self, path) -> os.stat_result:
+        path = Path(path)
+        return os.lstat(self._stands_for(path) if self.dry_run else path)
+
+    def stat(self, path) -> os.stat_result:
+        path = Path(path)
+        return os.stat(self._stands_for(path) if self.dry_run else path)
+
+    def lexists(self, path) -> bool:
+        try:
+            self.lstat(path)
+            return True
+        except OSError:
+            return False
 
     def __contains__(self, path) -> bool:
         path = Path(path)
