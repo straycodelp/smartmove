@@ -27,18 +27,29 @@ The symlink ensures `sudo` can access the command while keeping the package isol
 ## Usage
 
 ```bash
-# Basic syntax
+# Basic syntax (like mv)
 sudo smv SOURCE DEST [options]
+sudo smv SOURCE... DIRECTORY [options]
+sudo smv -t DIRECTORY SOURCE... [options]
 
-# Examples  
+# Examples
 sudo smv "/mnt/ssd/movie" "/mnt/hdd/movie" --dry-run
 sudo smv "/mnt/ssd/documents" "/mnt/hdd/backup/" -p
+sudo smv /mnt/ssd/movies/*.mkv /mnt/hdd/movies/
 sudo smv "/mnt/fast/media" "/mnt/slow/archive" --verbose
 sudo smv "/mnt/mergefs/dataset" "/mnt/archive" --comprehensive --verbose
 ```
 
+With several sources the destination must be an existing directory (or is created
+with `-p`). Every source is moved even if another one fails; the exit status is the
+worst one. All operands are checked before anything moves: a missing target, a
+source given twice, a directory moved into itself or a source and destination that
+are the same file are refused up front.
+
 **Options:**
-- `-p, --parents` - Create parent directories as needed
+- `-t, --target-directory DIRECTORY` - Move all sources into DIRECTORY
+- `-T, --no-target-directory` - Treat DEST literally: `smv -T src/photos dst/photos` merges into `dst/photos` instead of creating `dst/photos/photos`
+- `-p, --parents` - Create parent directories (or the target directory) as needed
 - `--dry-run` - Preview actions only
 - `--comprehensive` - Scan all mounted filesystems for hardlinks (slower)
 - `-v, --verbose` - Show detailed progress messages
@@ -163,7 +174,8 @@ With `--json`, stdout contains only a JSON document, for scripts and monitoring:
 ```
 
 `status` is `ok`, `partial` (only skipped conflicts), `failed` or `error` (the move
-could not start). `method` is `rename` for same-filesystem moves, where
+could not start). With several sources the document has the same keys with totals,
+`source` is `null`, and `moves` holds one such report per source. `method` is `rename` for same-filesystem moves, where
 `entries_moved` counts rename operations (a whole directory renamed at once counts
 as one).
 

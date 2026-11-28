@@ -95,6 +95,28 @@ class MoveReport:
             "error": self.error,
         }
 
+    @classmethod
+    def aggregate(cls, reports: list["MoveReport"], destination: str) -> "MoveReport":
+        """Totals of several moves. A move that could not start (error) counts
+        as a failure of its source, so the total exit status is the worst one."""
+        total = cls(destination=destination)
+        methods = {r.method for r in reports}
+        total.method = methods.pop() if len(methods) == 1 else "mixed"
+        total.dry_run = any(r.dry_run for r in reports)
+        for r in reports:
+            total.entries_moved += r.entries_moved
+            total.bytes_copied += r.bytes_copied
+            total.hardlink_groups += r.hardlink_groups
+            total.directories_created += r.directories_created
+            total.backups_created += r.backups_created
+            total.verified_files += r.verified_files
+            total.up_to_date.extend(r.up_to_date)
+            total.skipped.extend(r.skipped)
+            total.failed.extend(r.failed)
+            if r.error is not None:
+                total.failed.append((Path(r.source), r.error))
+        return total
+
     def summary_line(self) -> str:
         verb = "Would move" if self.dry_run else "Moved"
         groups = self.hardlink_groups

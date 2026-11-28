@@ -15,8 +15,10 @@ import argparse
 import json
 import logging
 import sys
+from pathlib import Path
 
 from smartmove.core import FileMover
+from smartmove.core.filesystem import normalize_path
 from smartmove.core.report import EXIT_FAILED, MoveReport
 
 # Configure logging (stderr; stdout is reserved for actions, summary or JSON)
@@ -31,8 +33,25 @@ def build_parser() -> argparse.ArgumentParser:
         description="Cross-filesystem file mover with hardlink preservation",
         epilog="Example: smv '/mnt/ssd/movie' '/mnt/hdd/movie' --dry-run",
     )
-    parser.add_argument("source", help="Source file or directory path")
-    parser.add_argument("dest", help="Destination file or directory path")
+    parser.add_argument(
+        "paths",
+        nargs="+",
+        metavar="PATH",
+        help="SOURCE DEST, SOURCE... DIRECTORY, or with -t: SOURCE...",
+    )
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument(
+        "-t",
+        "--target-directory",
+        metavar="DIRECTORY",
+        help="Move all SOURCE arguments into DIRECTORY",
+    )
+    target.add_argument(
+        "-T",
+        "--no-target-directory",
+        action="store_true",
+        help="Treat DEST literally, even if it is an existing directory",
+    )
     parser.add_argument(
         "-p",
         "--parents",
@@ -154,13 +173,47 @@ def ask_on_terminal(question: str) -> bool:
     return answer.strip().lower() in ("y", "yes")
 
 
-def run(args) -> MoveReport:
-    """Run the move and return its report; fatal errors are recorded in it"""
+class OperandError(ValueError):
+    """Invalid combination of sources and destination; nothing was touched"""
+
+
+def resolve_operands(args):
+    """Return (sources, destination, into_directory) following mv(1) rules"""
+    if args.target_directory is not None:
+        return args.paths, args.target_directory, True
+    if len(args.paths) < 2:
+        raise OperandError(f"missing destination operand after '{args.paths[0]}'")
+    sources, dest = args.paths[:-1], args.paths[-1]
+    if len(sources) > 1 and args.no_target_directory:
+        raise OperandError("-T/--no-target-directory accepts a single source")
+    return sources, dest, len(sources) > 1
+
+
+def check_operands(sources, dest, into_directory, create_parents):
+    """Validate everything up front so that an invalid call moves nothing"""
+    seen = {}
+    for source in sources:
+        key = normalize_path(source)
+        if key in seen:
+            raise OperandError(f"'{source}' is given more than once")
+        seen[key] = source
+    if into_directory:
+        target = Path(dest)
+        if target.exists() and not target.is_dir():
+            raise OperandError(f"target '{dest}' is not a directory")
+        if not target.exists() and not create_parents:
+            raise OperandError(
+                f"target directory '{dest}' does not exist (use -p to create it)"
+            )
+
+
+def run(args, source, dest, no_target_directory=False) -> MoveReport:
+    """Run one move and return its report; fatal errors are recorded in it"""
     mover = None
     try:
         mover = FileMover(
-            args.source,
-            args.dest,
+            source,
+            dest,
             args.parents,
             args.dry_run,
             args.quiet or args.json,
@@ -175,6 +228,7 @@ def run(args) -> MoveReport:
             interactive=args.interactive,
             ask=ask_on_terminal if args.interactive else None,
             verify=args.verify,
+            no_target_directory=no_target_directory,
         )
         if not mover.move() and not mover.report.exit_code:
             mover.report.error = "Operation failed"
@@ -184,12 +238,27 @@ def run(args) -> MoveReport:
         report = (
             mover.report
             if mover is not None
-            else MoveReport(
-                source=args.source, destination=args.dest, dry_run=args.dry_run
-            )
+            else MoveReport(source=source, destination=dest, dry_run=args.dry_run)
         )
         report.error = str(e)
         return report
+
+
+def run_all(args):
+    """Returns (report, json_document)"""
+    sources, dest, into_directory = resolve_operands(args)
+    check_operands(sources, dest, into_directory, args.parents)
+    if len(sources) == 1:
+        target = dest.rstrip("/") + "/" if into_directory else dest
+        report = run(args, sources[0], target, args.no_target_directory)
+        return report, report.to_dict()
+    target = dest.rstrip("/") + "/"
+    reports = [run(args, source, target) for source in sources]
+    total = MoveReport.aggregate(reports, destination=dest)
+    document = total.to_dict()
+    document["source"] = None
+    document["moves"] = [r.to_dict() for r in reports]
+    return total, document
 
 
 def main():
@@ -197,10 +266,15 @@ def main():
     args = parser.parse_args()
     configure_logging(args, parser)
 
-    report = run(args)
+    try:
+        report, document = run_all(args)
+    except OperandError as e:
+        logger.error(f"Fatal error: {e}")
+        report = MoveReport(source=" ".join(args.paths), destination="", error=str(e))
+        document = report.to_dict()
 
     if args.json:
-        print(json.dumps(report.to_dict(), indent=2))
+        print(json.dumps(document, indent=2))
     elif not args.quiet:
         print(report.summary_line())
 
