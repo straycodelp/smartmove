@@ -20,6 +20,23 @@ class RunLedger:
     def __init__(self):
         self._entries: set[Path] = set()
         self._trees: set[Path] = set()  # directories whose whole content is new
+        # Planned (source, destination) of every source of the CLI call, so a
+        # hardlink living inside another source goes to that source's place
+        self._plan: list[tuple[Path, Path]] = []
+        self.moved_sources: set[Path] = set()
+
+    def plan_move(self, source: Path, dest: Path) -> None:
+        self._plan.append((Path(source), Path(dest)))
+
+    def planned_destination(self, path: Path):
+        """Destination of path if it lies inside a planned source, else None"""
+        path = Path(path)
+        for source, dest in self._plan:
+            if path == source:
+                return dest
+            if source in path.parents:
+                return dest / path.relative_to(source)
+        return None
 
     def record(self, path: Path) -> None:
         self._entries.add(Path(path))

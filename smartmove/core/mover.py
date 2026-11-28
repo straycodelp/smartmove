@@ -81,7 +81,12 @@ class FileMover:
             dry_run=dry_run,
         )
 
+        self.already_moved = False
         if not os.path.lexists(self.source_path):
+            if normalize_path(self.source_path) in self.ledger.moved_sources:
+                # Moved earlier in this call, as a hardlink of another source
+                self.already_moved = True
+                return
             raise ValueError(f"Source does not exist: {source_path}")
         self._check_not_onto_itself()
 
@@ -178,6 +183,11 @@ class FileMover:
 
     def move(self):
         """Execute the move operation"""
+        if self.already_moved:
+            self._print_action(
+                f"Already moved with a hardlink group: {self.source_path}"
+            )
+            return True
         if self.dry_run:
             self._print_action("DRY RUN - Previewing actions only")
 

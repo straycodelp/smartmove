@@ -303,19 +303,43 @@ class CrossFilesystemMover:
             self._ensure_device_indexed(file_path, st)
             candidates += self.hardlink_index.get(key, [])
         verified = [file_path]
+        dirents = {self._dirent_identity(file_path)}
         for candidate in candidates:
-            if candidate not in verified and self._has_inode_key(candidate, key):
-                verified.append(candidate)
+            if candidate in verified or not self._is_same_file(candidate, st):
+                continue
+            dirent = self._dirent_identity(candidate)
+            if dirent is None or dirent in dirents:
+                continue  # unreadable, or an alias (bind mount) of a known entry
+            dirents.add(dirent)
+            verified.append(candidate)
         if len(verified) > 1:
             logger.debug(f"Found {len(verified)} hardlinks for inode {key}")
         return verified
 
     @staticmethod
-    def _has_inode_key(path, key):
+    def _is_same_file(path, st):
+        """Same (dev, ino) and, as a sanity check for filesystems whose inode
+        numbers are not unique (FUSE, overlays), the same size, mtime and mode"""
         try:
-            return scanner.inode_key(os.lstat(path)) == key
+            other = os.lstat(path)
         except OSError:
             return False
+        return (
+            scanner.inode_key(other) == scanner.inode_key(st)
+            and other.st_size == st.st_size
+            and other.st_mtime_ns == st.st_mtime_ns
+            and other.st_mode == st.st_mode
+        )
+
+    @staticmethod
+    def _dirent_identity(path):
+        """(device, inode of the parent directory, name): equal for two paths
+        that reach the same directory entry, e.g. through a bind mount"""
+        try:
+            parent = os.stat(path.parent)
+        except OSError:
+            return None
+        return (parent.st_dev, parent.st_ino, path.name)
 
     def map_hardlink_destination(self, source_hardlink):
         """Map hardlink destination path, handling cross-scope hardlinks"""
@@ -323,9 +347,14 @@ class CrossFilesystemMover:
             rel_path = source_hardlink.relative_to(self.source_path)
             return self.dest_path / rel_path
         except ValueError:
-            # Cross-scope: preserve original directory structure
-            source_relative = source_hardlink.relative_to(self.source_root)
-            return self.dest_root / source_relative
+            pass
+        # Inside another source of the same call: that source's destination
+        planned = self.ledger.planned_destination(source_hardlink)
+        if planned is not None:
+            return planned
+        # Cross-scope: preserve original directory structure
+        source_relative = source_hardlink.relative_to(self.source_root)
+        return self.dest_root / source_relative
 
     # ------------------------------------------------------------------
     # Moving entries
@@ -616,6 +645,7 @@ class CrossFilesystemMover:
             except OSError as e:
                 self._fail(source, f"Copied but source could not be removed: {e}")
                 continue
+            self.ledger.moved_sources.add(source)
             removed += 1
             self._print_action(f"✓ Removed: {source}")
         return removed

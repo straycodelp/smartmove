@@ -38,8 +38,16 @@ def package_version() -> str:
         return "unknown (not installed)"
 
 
+class SmvArgumentParser(argparse.ArgumentParser):
+    """Usage errors exit 1 (like mv): exit status 2 means skipped conflicts"""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_FAILED, f"{self.prog}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = SmvArgumentParser(
         description="Cross-filesystem file mover with hardlink preservation",
         epilog="Example: smv '/mnt/ssd/movie' '/mnt/hdd/movie' --dry-run",
     )
@@ -215,6 +223,12 @@ def check_operands(sources, dest, into_directory, create_parents):
         if key in seen:
             raise OperandError(f"'{source}' is given more than once")
         seen[key] = source
+    for key, source in seen.items():
+        for other_key, other in seen.items():
+            if other_key in key.parents:
+                raise OperandError(
+                    f"'{source}' is inside '{other}', which is also being moved"
+                )
     if into_directory:
         target = Path(dest)
         if target.exists() and not target.is_dir():
@@ -268,6 +282,12 @@ def run_all(args):
     sources, dest, into_directory = resolve_operands(args)
     check_operands(sources, dest, into_directory, args.parents)
     ledger = RunLedger()
+    inside_dest = into_directory or (
+        Path(dest).is_dir() and not args.no_target_directory
+    )
+    for source in sources:
+        planned = Path(dest) / Path(source).name if inside_dest else Path(dest)
+        ledger.plan_move(normalize_path(source), normalize_path(planned))
     if len(sources) == 1:
         target = dest.rstrip("/") + "/" if into_directory else dest
         report = run(args, sources[0], target, args.no_target_directory, ledger)

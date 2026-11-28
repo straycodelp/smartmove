@@ -173,3 +173,14 @@ def test_single_source_json_shape_is_unchanged(cross_fs):
 
     assert "moves" not in report
     assert report["source"] == str(two)
+
+
+def test_source_inside_another_source_is_rejected(cross_fs):
+    src_base, dst_base = cross_fs
+    one, _two = _sources(src_base)
+
+    result = run_cli(one, one / "f1", dst_base)
+
+    assert result.returncode == 1
+    assert "inside" in result.stderr
+    assert (one / "f1").read_text() == "1"

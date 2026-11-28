@@ -28,7 +28,8 @@ are now safer and scripts that relied on the old ones need a flag.
 - `--no-hardlink-scan` now still preserves hardlinks *inside* the moved
   directory; it only skips the scan for links outside it.
 - Moving a directory into itself, or a file onto another link of the same
-  file, is refused before anything is touched.
+  file, is refused before anything is touched. So are a source given twice and
+  a source that lies inside another source of the same call.
 - The automatic retry after a permission error (wait 0.1 s, try again) was
   removed.
 
@@ -53,6 +54,26 @@ are now safer and scripts that relied on the old ones need a flag.
 - Directories got the invoking user's owner and default permissions instead of
   the source directory's owner, mode and modification time.
 - File names containing newlines or non-UTF-8 bytes broke hardlink detection.
+- A source modified (appended to, or replaced by an editor's atomic save)
+  after it had been copied but before it was deleted **lost the new data**.
+  Sources are now re-checked right before deletion.
+- New in this release, fixed before it shipped: with `--backup`, a file named
+  like a backup (`x~`) moved earlier in the same run could be overwritten by
+  the backup of `x`; several sources with the same name could overwrite each
+  other with `-f`/`-u`/`-b`. Nothing created by the current run is ever
+  overwritten or used as a backup name.
+- Temporary copies were briefly readable by other users (umask permissions);
+  they are now created `0600`.
+- Behind a same-device bind mount a hardlink was found under two paths and
+  moved twice; directory entries are now de-duplicated. Hardlink candidates
+  must also agree on size, modification time and mode (filesystems with
+  non-unique inode numbers).
+- With several sources, a hardlink living inside another source was moved to
+  a path under the destination filesystem root instead of that source's
+  destination.
+- An empty path operand (e.g. `-t ''`) was treated as `/`.
+- Usage errors exited with status 2, which means "skipped conflicts"; they
+  now exit with 1.
 
 ### Added
 

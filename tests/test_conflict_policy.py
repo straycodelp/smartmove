@@ -160,24 +160,33 @@ class TestHardlinkGroups:
         ).stat().st_ino
 
     def test_failed_group_commit_restores_the_backup(self, cross_fs, monkeypatch):
-        src, dst = self._group(cross_fs)
+        """Deterministic order: files of a directory are walked before its
+        subdirectories, so h2 (whose destination exists) is committed first,
+        with a backup, and the failure hits sub/h1 afterwards"""
+        src_base, dst = cross_fs
+        src = src_base / "tree"
+        _write(src / "h2", "linked", NEW)
+        (src / "sub").mkdir()
+        os.link(src / "h2", src / "sub" / "h1")
+        _write(dst / "tree" / "h2", "old", OLD)
         real_commit = fs_module.commit
         calls = []
 
-        def flaky_commit(*args, **kwargs):
-            calls.append(args[1])
+        def fail_second_commit(*args, **kwargs):
+            calls.append(args[1].name)
             if len(calls) == 2:
                 raise OSError(5, "Injected failure")
             return real_commit(*args, **kwargs)
 
-        monkeypatch.setattr(fs_module, "commit", flaky_commit)
-        # h2 (with backup) is committed after h1 or before it: make both orders fail
+        monkeypatch.setattr(fs_module, "commit", fail_second_commit)
+
         assert move(src, dst, backup=True) is False
 
+        assert calls == ["h2", "h1"], "the backup must be taken before the failure"
         assert (dst / "tree" / "h2").read_text() == "old", "backup restored"
         assert not (dst / "tree" / "h2~").exists()
-        assert not (dst / "tree" / "h1").exists()
-        assert (src / "h1").stat().st_nlink == 2
+        assert not (dst / "tree" / "sub" / "h1").exists()
+        assert (src / "h2").stat().st_nlink == 2
 
 
 def test_json_reports_backups_and_up_to_date(cross_fs):

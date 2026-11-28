@@ -268,3 +268,95 @@ class TestRollbackAfterFlushProblems:
         assert (src / "a.txt").read_text() == "new"
         assert (dst_base / "tree" / "a.txt").read_text() == "old", "backup restored"
         assert not (dst_base / "tree" / "a.txt~").exists()
+
+
+class TestHardlinksAcrossSources:
+    """Review #8: a link inside another source of the same call goes with it"""
+
+    def test_directories(self, cross_fs):
+        src_base, dst_base = cross_fs
+        (src_base / "A").mkdir()
+        (src_base / "B").mkdir()
+        (src_base / "A" / "file").write_text("shared")
+        os.link(src_base / "A" / "file", src_base / "B" / "link")
+        (src_base / "B" / "other").write_text("other")
+
+        result = run_cli(src_base / "A", src_base / "B", dst_base, "-q")
+
+        assert result.returncode == 0, result.stderr
+        a, b = dst_base / "A" / "file", dst_base / "B" / "link"
+        assert a.read_text() == "shared" and b.stat().st_ino == a.stat().st_ino
+        assert (dst_base / "B" / "other").read_text() == "other"
+        assert not (src_base / "A").exists() and not (src_base / "B").exists()
+
+    def test_files(self, cross_fs):
+        src_base, dst_base = cross_fs
+        (src_base / "a").write_text("shared")
+        os.link(src_base / "a", src_base / "b")
+
+        result = run_cli(src_base / "a", src_base / "b", dst_base, "-q")
+
+        assert result.returncode == 0, result.stderr
+        assert (dst_base / "a").stat().st_ino == (dst_base / "b").stat().st_ino
+        assert not (src_base / "a").exists() and not (src_base / "b").exists()
+
+
+def test_inode_collision_with_different_identity_is_not_a_hardlink(
+    cross_fs, monkeypatch
+):
+    """Review #5: on FUSE/overlay a (dev, ino) pair may be shared by unrelated
+    files; members of a hardlink group must also agree on size, mtime and mode"""
+    from smartmove.core.filesystem import CrossFilesystemMover
+
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    src.mkdir()
+    (src / "a").write_text("content a")
+    os.link(src / "a", src / "a2")
+    impostor = src / "impostor"
+    impostor.write_text("a different file entirely")
+    real_lstat = os.lstat
+    a_st = real_lstat(src / "a")
+    key = (a_st.st_dev, a_st.st_ino)
+
+    def lstat_with_collision(path, *args, **kwargs):
+        st = real_lstat(path, *args, **kwargs)
+        name = os.fspath(path)
+        if name in (str(src / "a"), str(src / "a2"), str(impostor)):
+            fields = list(st)
+            fields[1], fields[2], fields[3] = a_st.st_ino, a_st.st_dev, 3
+            return os.stat_result(fields)
+        return st
+
+    real_init = CrossFilesystemMover.__init__
+
+    def init_with_colliding_index(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        self.hardlink_index = {key: [src / "a", src / "a2", impostor]}
+        self._index_covers_all_devices = True
+
+    monkeypatch.setattr(CrossFilesystemMover, "__init__", init_with_colliding_index)
+    monkeypatch.setattr(os, "lstat", lstat_with_collision)
+    try:
+        FileMover(src, dst_base / "tree", show_progress=False).move()
+    finally:
+        monkeypatch.setattr(os, "lstat", real_lstat)
+
+    contents = all_contents(src, dst_base / "tree")
+    assert "a different file entirely" in contents, "impostor's data lost"
+    # The impostor must simply not be part of the group: the real links move
+    assert (dst_base / "tree" / "a").read_text() == "content a"
+    assert (dst_base / "tree" / "a").stat().st_ino == (
+        dst_base / "tree" / "a2"
+    ).stat().st_ino
+
+
+@pytest.mark.parametrize(
+    "args", [("-f", "-i", "a", "b"), (), ("--no-such-option", "a", "b")]
+)
+def test_usage_errors_exit_1_not_2(args):
+    """Exit status 2 means "skipped conflicts"; a usage error must not look like it"""
+    result = run_cli(*args)
+
+    assert result.returncode == 1, result.stderr
+    assert "usage" in result.stderr.lower()

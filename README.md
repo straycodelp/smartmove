@@ -111,6 +111,14 @@ each destination is dropped from the page cache and **re-read from disk**, and i
 hash must match before the source is deleted. On a mismatch the source is kept, the
 bad copy is removed and a `--backup` is put back. This reads every file one more
 time, so it is slower; it has no effect on same-filesystem moves, which copy nothing.
+Dropping the cache is advisory: on tmpfs, NFS, FUSE or ZFS the read-back may still be
+served from a cache, so treat `--verify` as best effort there.
+
+Just before a source is deleted it is checked again (same inode, size, modification
+and change time). If anything wrote to it, or replaced it, after it was copied, the
+source is kept and the copy is rolled back. Within one run SmartMove never
+overwrites, or uses as a backup name, anything that same run has just created (like
+`mv`), so two sources with the same name cannot destroy each other.
 
 Symlinks, FIFOs and (as root) character and block devices are recreated as-is.
 Sockets are reported and left in place. When hardlinks would land on different

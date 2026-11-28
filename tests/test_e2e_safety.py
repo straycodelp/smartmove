@@ -8,6 +8,7 @@ inode-number collisions between filesystems and ownership/setuid preservation.
 import logging
 import os
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -165,6 +166,35 @@ class TestNestedMountInDestination:
         assert h1.stat().st_dev != h2.stat().st_dev
         assert any("filesystems" in r.getMessage() for r in caplog.records)
         assert not src.exists()
+
+
+class TestBindMountAliases:
+    def test_same_device_bind_mount_does_not_duplicate_links(self, three_filesystems):
+        """A bind mount on the same device exposes one directory entry under two
+        paths; find returns both, and each entry must be moved exactly once"""
+        _, a, c = three_filesystems
+        (a / "real" / "src").mkdir(parents=True)
+        (a / "view").mkdir()
+        (a / "real" / "src" / "h").write_text("shared")
+        os.link(a / "real" / "src" / "h", a / "real" / "out")  # forces the scan
+        subprocess.run(
+            ["mount", "--bind", str(a / "real"), str(a / "view")], check=True
+        )
+        try:
+            mover = FileMover(a / "view" / "src", c / "src", show_progress=False)
+            ok = mover.move()
+        finally:
+            subprocess.run(["umount", str(a / "view")], check=False)
+
+        assert ok is True, mover.report.failed
+        moved = c / "src" / "h"
+        assert moved.read_text() == "shared"
+        outs = list(c.rglob("out"))
+        assert len(outs) == 1, outs
+        assert outs[0].stat().st_ino == moved.stat().st_ino
+        assert not (c / "real" / "src").exists(), "alias of the source duplicated"
+        assert not (a / "real" / "src" / "h").exists()
+        assert not (a / "real" / "out").exists()
 
 
 class TestInodeCollisions:
