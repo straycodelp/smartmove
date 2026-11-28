@@ -15,6 +15,7 @@ import argparse
 import json
 import logging
 import sys
+from importlib import metadata
 from pathlib import Path
 
 from smartmove.core import FileMover
@@ -26,6 +27,14 @@ logging.basicConfig(
     level=logging.WARNING, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+
+def package_version() -> str:
+    """Single source of truth: the installed package metadata (pyproject.toml)"""
+    try:
+        return metadata.version("smartmove")
+    except metadata.PackageNotFoundError:
+        return "unknown (not installed)"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -144,7 +153,9 @@ def build_parser() -> argparse.ArgumentParser:
             "(not counted as a conflict)"
         ),
     )
-    parser.add_argument("--version", action="version", version="SmartMove 0.3.0")
+    parser.add_argument(
+        "--version", action="version", version=f"SmartMove {package_version()}"
+    )
     return parser
 
 

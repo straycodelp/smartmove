@@ -30,27 +30,50 @@ make lint    # Verify code compliance
 
 ## Testing
 
+SmartMove deletes the source after copying, so **every behaviour that touches data
+is tested on real filesystems**, never only with mocks. A bug fix starts with a test
+that reproduces it and fails; the fix makes it pass.
+
 ### Test Types
-- **Unit tests** (`test_unit.py`) - Fast, isolated component tests
-- **Integration tests** (`test_integration.py`) - Component interaction tests  
-- **CLI tests** (`test_cli.py`) - Command-line interface tests
-- **E2E tests** (`test_e2e.py`) - Real filesystem validation with loop devices
+
+| File | What it covers | Needs root |
+|------|----------------|-----------|
+| `test_data_safety.py` | Real cross-filesystem moves (`/dev/shm` → `/tmp`): directories, symlinks, special files, conflicts, failure handling, durability ordering | no |
+| `test_conflict_policy.py` | `--backup`, `--update`, `--interactive` on both the copy and the rename paths | no |
+| `test_verify.py` | `--verify` read-back and corruption handling | no |
+| `test_interruption.py` | SIGINT/SIGTERM mid-move: no file may be lost | no |
+| `test_summary.py`, `test_multiple_sources.py` | CLI output, `--json`, several sources, `-t`/`-T` | no |
+| `test_performance_guards.py` | No filesystem-wide `find` when it cannot find anything | no |
+| `test_scanner.py`, `test_transfer.py` | Unit tests of the scan and transfer primitives (real files) | no |
+| `test_unit.py`, `test_integration.py`, `test_cli.py` | Component and CLI tests | no |
+| `test_e2e_safety.py` | ext4 loop devices: inode collisions across filesystems, ownership/setuid, devices, mounts inside the destination | **yes** |
+| `test_e2e.py` | ext4 loop devices: scan modes, cross-scope hardlinks | **yes** |
+
+Tests that need a second filesystem use the `cross_fs` fixture (`tests/conftest.py`):
+the source lives on `/dev/shm` (or another writable mount on a different device) and
+the destination under pytest's `tmp_path`. If no second filesystem is available
+those tests are skipped, so check the skip count. Root-only tests use the `loopfs`
+fixture and are skipped without root.
 
 ### Running Tests
 
 ```bash
-# Quick development tests (no coverage)
-make test-quick
-
-# Full test suite with coverage
-make test
-
-# Individual test types
-make test-unit          # Unit + CLI tests
-make test-integration   # Integration tests  
-sudo make test-e2e      # E2E tests (requires root)
+make test-quick             # Fast run, no coverage
+make test-safety            # Real cross-filesystem safety tests
+make test                   # Everything with coverage (runs the root suites with sudo)
+sudo make test-e2e          # Root-only loop-device suites
 sudo make test-performance  # Large-scale performance tests
 ```
+
+CI runs the whole `tests/` directory unprivileged, then the loop-device suites with
+`sudo`.
+
+### Developing on Windows
+
+The code is Linux-only. Use WSL 2 (Ubuntu): in WSL `/` (ext4) and `/dev/shm` (tmpfs)
+are different filesystems, so the cross-filesystem tests run without root, and
+`sudo` gives loop devices for the E2E suites. Avoid a global `sync` in WSL (it can
+hang on snap FUSE mounts); `sync -f MOUNTPOINT` is safe.
 
 ### E2E Test Requirements
 - Root privileges for loop device creation
@@ -74,14 +97,31 @@ sudo RUN_LARGE_SCALE_TESTS=1 .venv/bin/python3 -m pytest tests/test_e2e.py::Test
 
 ```
 smartmove/
-├── cli.py              # Command-line interface
+├── cli.py              # Operands, options, summary / --json, exit status
 ├── core/
-│   ├── mover.py        # Main FileMover orchestrator
-│   └── filesystem.py   # Cross-filesystem operations
+│   ├── mover.py        # FileMover: picks rename (same fs) or copy (cross fs)
+│   ├── merge.py        # Same-filesystem moves and merges (rename only)
+│   ├── filesystem.py   # Cross-filesystem engine: walk, hardlink groups, batches
+│   ├── scanner.py      # Single source pass, (dev, inode) hardlink index, find
+│   ├── transfer.py     # Copy to temp, verify, no-clobber commit, backup, syncfs
+│   ├── policy.py       # ConflictPolicy: skip / force / backup / update / ask
+│   └── report.py       # MoveReport: counters, skipped/failed, exit status
 └── utils/
     ├── progress.py     # Progress reporting with Unicode/ASCII fallback
-    └── directory.py    # Directory management utilities
+    └── directory.py    # Parent directory creation for -p
 ```
+
+### Safety rules (do not relax them)
+
+- A source is deleted only after its destination has been written under a
+  temporary name, verified, committed under its final name without replacing
+  anything unexpected, and the destination filesystem has been flushed (`syncfs`).
+- An existing destination file is replaced only when the `ConflictPolicy` says so;
+  a directory is never replaced.
+- Hardlink groups move all-or-nothing; hardlinks are identified by
+  `(st_dev, st_ino)`, never by inode number alone.
+- Anything that cannot be moved stays at the source and is recorded in the report,
+  so the exit status is never 0 when something was left behind.
 
 ## Commit Guidelines
 
@@ -97,10 +137,13 @@ refactor: split cross_filesystem into separate modules
 
 ## Performance Considerations
 
-- **Memory indexing**: Use `find` command for hardlink detection
-- **Progress updates**: Throttle to every 10 files to avoid output flooding
-- **Filesystem operations**: Atomic moves with temp file cleanup
-- **Cross-device fallbacks**: Handle EXDEV errors gracefully
+- **One pass over the source** gives size, entry count and the hardlink groups
+  found inside it. The filesystem-wide `find -xdev` only runs when a file's
+  `st_nlink` is higher than the links found inside the source.
+- **Durability is batched**: one `syncfs` per 1,000 entries or 512 MiB, not an
+  `fsync` per file (which was ~100x slower).
+- **Measure before optimising**, with a cold cache and the median of several runs:
+  single warm runs on WSL vary by more than the effect being measured.
 
 ## Debugging
 
