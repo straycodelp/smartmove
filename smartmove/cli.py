@@ -14,7 +14,9 @@ Usage:
 import argparse
 import json
 import logging
+import signal
 import sys
+from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
 
@@ -206,6 +208,32 @@ def configure_logging(args, parser) -> None:
     logging.getLogger().setLevel(level)
 
 
+class Interrupted(BaseException):
+    """SIGINT/SIGTERM: a BaseException, so no `except Exception` swallows it and
+    every `finally` cleans up on the way out (EXIT-04, SAFE-06, SAFE-07)"""
+
+    def __init__(self, signum: int):
+        super().__init__(signal.Signals(signum).name)
+        self.signum = signum
+
+
+def _raise_interrupted(signum, frame):
+    raise Interrupted(signum)
+
+
+@contextmanager
+def interruptible():
+    previous = {
+        sig: signal.signal(sig, _raise_interrupted)
+        for sig in (signal.SIGINT, signal.SIGTERM)
+    }
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
 def ask_on_terminal(question: str) -> bool:
     """Prompt on stderr, answer from stdin; end of input means no (like mv -i)"""
     sys.stderr.write(f"smv: {question}? [y/N] ")
@@ -287,6 +315,15 @@ def run(args, source, dest, no_target_directory=False, ledger=None):
         if not mover.move() and not mover.report.exit_code:
             mover.report.error = "Operation failed"
         return mover.report
+    except Interrupted as e:
+        logger.error(f"Interrupted by {e}: stopping; nothing was lost")
+        report = (
+            mover.report
+            if mover is not None
+            else MoveReport(source=source, destination=dest, dry_run=args.dry_run)
+        )
+        report.interrupted = e.signum
+        return report
     except Exception as e:
         logger.error(f"Fatal error: {e}")
         report = (
@@ -314,7 +351,11 @@ def run_all(args):
         report = run(args, sources[0], target, args.no_target_directory, ledger)
         return report, report.to_dict()
     target = dest.rstrip("/") + "/"
-    reports = [run(args, source, target, ledger=ledger) for source in sources]
+    reports = []
+    for source in sources:
+        reports.append(run(args, source, target, ledger=ledger))
+        if reports[-1].interrupted is not None:
+            break  # EXIT-04: no further source is started
     total = MoveReport.aggregate(reports, destination=dest)
     document = total.to_dict()
     document["source"] = None
@@ -328,7 +369,8 @@ def main():
     configure_logging(args, parser)
 
     try:
-        report, document = run_all(args)
+        with interruptible():
+            report, document = run_all(args)
     except OperandError as e:
         logger.error(f"Fatal error: {e}")
         report = MoveReport(source=" ".join(args.paths), destination="", error=str(e))

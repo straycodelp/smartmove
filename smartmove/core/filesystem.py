@@ -18,9 +18,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import signal
 import stat
-import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -121,7 +119,6 @@ class CrossFilesystemMover:
         self._scanned_devices = set()
         self._index_covers_all_devices = False
 
-        self._register_cleanup_handlers()
         self._validate_permissions()
         self.source_scan = self._scan_source()
         self._validate_space()
@@ -137,17 +134,6 @@ class CrossFilesystemMover:
 
     def _scan_type(self):
         return f"outside-links={self.outside_links}"
-
-    def _register_cleanup_handlers(self):
-        """Register signal handlers for graceful cleanup"""
-
-        def cleanup_handler(signum, frame):
-            logger.info(f"Received signal {signum}, cleaning up...")
-            self._cleanup_temp_files()
-            sys.exit(1)
-
-        signal.signal(signal.SIGINT, cleanup_handler)
-        signal.signal(signal.SIGTERM, cleanup_handler)
 
     def _cleanup_temp_files(self):
         """Clean up any temporary files"""

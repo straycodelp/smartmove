@@ -130,3 +130,87 @@ def test_interrupted_move_never_loses_data(cross_fs, tmp_path, sig, stage):
             assert stat.S_IMODE(dest_dir.stat().st_mode) == stat.S_IMODE(
                 source_dir.stat().st_mode
             ), f"directory metadata not applied after interruption: {dest_dir}"
+
+
+# ---------------------------------------------------------------------------
+# EXIT-04, deterministic: the process signals itself at an exact step
+# ---------------------------------------------------------------------------
+
+SELF_SIGNAL_DRIVER = textwrap.dedent("""
+    import os, signal, sys
+    from smartmove.core import filesystem, merge
+
+    SIG = getattr(signal, sys.argv[1])
+    AT = int(sys.argv[2])
+    calls = []
+
+    def at_step(real):
+        def wrapper(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == AT:
+                os.kill(os.getpid(), SIG)
+            return real(*args, **kwargs)
+        return wrapper
+
+    filesystem.commit = at_step(filesystem.commit)
+    merge.rename_no_clobber = at_step(merge.rename_no_clobber)
+    from smartmove.cli import main
+    sys.argv = ["smv", *sys.argv[3:]]
+    main()
+    """)
+
+
+def _signal_tree(src):
+    for i in range(6):
+        (src / f"f{i}.txt").parent.mkdir(parents=True, exist_ok=True)
+        (src / f"f{i}.txt").write_text(f"file {i}")
+    return {f"f{i}.txt": f"file {i}" for i in range(6)}
+
+
+@pytest.mark.spec("EXIT-04", "SAFE-06", "SAFE-07", "OUT-04")
+@pytest.mark.parametrize("sig, code", [("SIGINT", 130), ("SIGTERM", 143)])
+@pytest.mark.parametrize("topology", ["cross-fs", "same-fs"])
+def test_interruption_exit_status_and_report(topology, sig, code, tmp_path, request):
+    if topology == "cross-fs":
+        src_base, dst_base = request.getfixturevalue("cross_fs")
+    else:
+        src_base, dst_base = tmp_path / "s", tmp_path / "d"
+        dst_base.mkdir()
+    src = src_base / "tree"
+    dst = dst_base / "tree"
+    dst.mkdir(parents=True)  # merge, so same-fs renames entry by entry
+    manifest = _signal_tree(src)
+    second = src_base / "second"
+    second.mkdir()
+    (second / "untouched").write_text("must not be started")
+    driver = tmp_path / "self_signal.py"
+    driver.write_text(SELF_SIGNAL_DRIVER)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(driver),
+            sig,
+            "3",
+            "--json",
+            str(src),
+            str(second),
+            str(dst_base),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == code, result.stderr
+    import json
+
+    report = json.loads(result.stdout)
+    assert report["status"] == "interrupted"
+    assert report["exit_code"] == code
+    for name, content in manifest.items():
+        copies = [p for p in (src / name, dst / name) if p.exists()]
+        assert copies and all(p.read_text() == content for p in copies), name
+    assert (second / "untouched").exists(), "no further source is started"
+    assert not (dst_base / "second").exists()
+    assert [p for p in dst_base.rglob("*") if ".smartmove" in p.name] == []

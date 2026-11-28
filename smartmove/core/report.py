@@ -38,6 +38,7 @@ class MoveReport:
     backups_created: int = 0
     verified_files: int = 0  # destination inodes re-read and hash-checked
     error: str | None = None
+    interrupted: int | None = None  # signal number (EXIT-04)
     # Left at the source on purpose (--update and destination not older)
     up_to_date: list[Path] = field(default_factory=list)
     # Moved hardlink groups whose other links stayed outside (LINK-04)
@@ -65,6 +66,8 @@ class MoveReport:
 
     @property
     def exit_code(self) -> int:
+        if self.interrupted is not None:
+            return 128 + self.interrupted  # shell convention: 130, 143
         if self.failed or self.error is not None:
             return EXIT_FAILED
         if self.skipped:
@@ -73,6 +76,8 @@ class MoveReport:
 
     @property
     def status(self) -> str:
+        if self.interrupted is not None:
+            return "interrupted"
         if self.error is not None:
             return "error"
         return {EXIT_OK: "ok", EXIT_SKIPPED: "partial"}.get(self.exit_code, "failed")
@@ -119,6 +124,8 @@ class MoveReport:
             total.failed.extend(r.failed)
             if r.error is not None:
                 total.failed.append((Path(r.source), r.error))
+            if r.interrupted is not None:
+                total.interrupted = r.interrupted
         return total
 
     def summary_line(self) -> str:

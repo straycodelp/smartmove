@@ -251,8 +251,8 @@ Every option the command accepts, with the rules that define it.
   groups; S skipped, F failed`, followed by `, U already up to date` and
   `, B backed up` when not zero (`Would move` in a dry run).
 - **OUT-04** `--json` prints exactly one JSON document on stdout and nothing
-  else there, also when the run cannot start. Keys: `status` (`ok`,
-  `partial`, `failed`, `error`), `exit_code`, `source`, `destination`,
+  else there, also when the run cannot start or is interrupted. Keys: `status`
+  (`ok`, `partial`, `failed`, `error`, `interrupted`), `exit_code`, `source`, `destination`,
   `dry_run`, `method` (`copy`, `rename`, `mixed`), `entries_moved`,
   `bytes_copied`, `hardlink_groups`, `directories_created`,
   `backups_created`, `verified_files`, `up_to_date`, `outside_links`,
@@ -270,9 +270,10 @@ Every option the command accepts, with the rules that define it.
 - **EXIT-03** 1: something failed, the run could not start, or a usage or
   operand error (OPER-06) occurred. With several sources the worst status wins
   (1 over 2 over 0).
-- **EXIT-04** Interrupted by SIGINT or SIGTERM: SAFE-06 and SAFE-07 hold, the
-  summary (or the JSON document) is printed for what was done, and the exit
-  status is 130 for SIGINT, 143 for SIGTERM **[not implemented yet]**.
+- **EXIT-04** Interrupted by SIGINT or SIGTERM: SAFE-06 and SAFE-07 hold, no
+  further source is started, the summary (or the JSON document, status
+  `interrupted`) is printed for what was done, and the exit status is 130 for
+  SIGINT, 143 for SIGTERM.
 
 ## 12. Environment (ENV)
 
@@ -303,4 +304,4 @@ what to use instead.
 
 ## 15. Pending work
 
-Agreed but not implemented yet: EXIT-04 status codes.
+Nothing pending: every rule above is implemented and verified.
