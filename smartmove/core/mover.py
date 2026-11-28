@@ -40,6 +40,7 @@ class FileMover:
         update=False,
         interactive=False,
         ask=None,
+        verify=False,
     ):
         self.source_path = Path(source_path)
         self.dest_path = Path(dest_path)
@@ -59,6 +60,7 @@ class FileMover:
         self.show_progress = show_progress
         self.no_hardlink_scan = no_hardlink_scan
         self.source_scope = source_scope
+        self.verify = verify
         self.policy = ConflictPolicy(
             force=force,
             backup=backup,
@@ -143,6 +145,7 @@ class FileMover:
             source_scope=self.source_scope,
             policy=self.policy,
             report=self.report,
+            verify=self.verify,
         )
         if self._source_is_directory():
             return cross_mover.move_directory()

@@ -36,6 +36,7 @@ class MoveReport:
     hardlink_groups: int = 0
     directories_created: int = 0
     backups_created: int = 0
+    verified_files: int = 0  # destination inodes re-read and hash-checked
     error: str | None = None
     # Left at the source on purpose (--update and destination not older)
     up_to_date: list[Path] = field(default_factory=list)
@@ -87,6 +88,7 @@ class MoveReport:
             "hardlink_groups": self.hardlink_groups,
             "directories_created": self.directories_created,
             "backups_created": self.backups_created,
+            "verified_files": self.verified_files,
             "up_to_date": [str(p) for p in self.up_to_date],
             "skipped": [{"path": str(p), "reason": r} for p, r in self.skipped],
             "failed": [{"path": str(p), "reason": r} for p, r in self.failed],

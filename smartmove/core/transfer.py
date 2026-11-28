@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import errno
+import hashlib
 import logging
 import os
 import shutil
@@ -128,7 +129,11 @@ def copy_regular(source: Path, temp: Path, source_st: os.stat_result) -> None:
     shutil.copyfile(source, temp)
     apply_ownership(temp, source_st)
     shutil.copystat(source, temp)
+    _check_copy(source, temp, source_st)
 
+
+def _check_copy(source: Path, temp: Path, source_st: os.stat_result) -> None:
+    """Size must match and the source must not have changed while copying"""
     copied_size = os.lstat(temp).st_size
     if copied_size != source_st.st_size:
         raise IntegrityError(
@@ -137,6 +142,41 @@ def copy_regular(source: Path, temp: Path, source_st: os.stat_result) -> None:
         )
     if not _same_content_identity(source_st, os.lstat(source)):
         raise IntegrityError(f"Source changed during copy: {source}")
+
+
+HASH_CHUNK = 1024 * 1024
+
+
+def _new_hash():
+    return hashlib.blake2b(digest_size=32)
+
+
+def copy_regular_hashing(source: Path, temp: Path, source_st: os.stat_result) -> bytes:
+    """Like copy_regular, hashing the source while copying (for --verify).
+
+    Reads the source once; returns the digest to compare with a read-back of
+    the destination after it has been flushed to disk.
+    """
+    digest = _new_hash()
+    with open(source, "rb") as src, open(temp, "xb") as dst:
+        while chunk := src.read(HASH_CHUNK):
+            digest.update(chunk)
+            dst.write(chunk)
+    apply_ownership(temp, source_st)
+    shutil.copystat(source, temp)
+    _check_copy(source, temp, source_st)
+    return digest.digest()
+
+
+def disk_digest(path: Path) -> bytes:
+    """Hash a flushed file as stored on disk, not as cached in memory"""
+    digest = _new_hash()
+    with open(path, "rb") as f:
+        if hasattr(os, "posix_fadvise"):
+            os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        while chunk := f.read(HASH_CHUNK):
+            digest.update(chunk)
+    return digest.digest()
 
 
 def copy_symlink(source: Path, temp: Path, source_st: os.stat_result) -> None:

@@ -63,6 +63,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-progress", action="store_true", help="Disable progress display"
     )
     parser.add_argument(
+        "--verify",
+        action="store_true",
+        help=(
+            "Re-read every copied file from disk and compare its hash with the "
+            "source before deleting the source (slower)"
+        ),
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Print only a JSON report on stdout (warnings and errors go to stderr)",
@@ -166,6 +174,7 @@ def run(args) -> MoveReport:
             update=args.update,
             interactive=args.interactive,
             ask=ask_on_terminal if args.interactive else None,
+            verify=args.verify,
         )
         if not mover.move() and not mover.report.exit_code:
             mover.report.error = "Operation failed"

@@ -33,8 +33,10 @@ from smartmove.core.transfer import (
     check_destination,
     commit,
     copy_regular,
+    copy_regular_hashing,
     copy_special,
     copy_symlink,
+    disk_digest,
     remove_quietly,
     sync_filesystem,
     temp_path_in,
@@ -80,6 +82,7 @@ class CrossFilesystemMover:
         force=False,
         report=None,
         policy=None,
+        verify=False,
     ):
         self.source_path = normalize_path(source_path)
         self.dest_path = normalize_path(dest_path)
@@ -92,6 +95,7 @@ class CrossFilesystemMover:
         self.source_scope = source_scope
         self.policy = policy if policy is not None else ConflictPolicy(force=force)
         self.force = self.policy.force
+        self.verify = verify
         self.report = report if report is not None else MoveReport()
         self.verbose_mode = logging.getLogger().getEffectiveLevel() <= logging.INFO
 
@@ -366,7 +370,8 @@ class CrossFilesystemMover:
         self.handled_paths.update(src for src, _ in pairs)
         if len(pairs) > 1:
             self.inode_link_counts[scanner.inode_key(st)] = len(pairs)
-        return self._transfer(pairs, st, copy_regular)
+        copier = copy_regular_hashing if self.verify else copy_regular
+        return self._transfer(pairs, st, copier)
 
     def _transfer(self, pairs, st, materialise):
         """Materialise, commit to every destination, queue sources for deletion"""
@@ -382,7 +387,9 @@ class CrossFilesystemMover:
         try:
             for source, dest in pairs:
                 self._ensure_parent(source, dest)
-            self._materialise_and_commit(pairs, st, materialise, committed, replaceable)
+            digest = self._materialise_and_commit(
+                pairs, st, materialise, committed, replaceable
+            )
         except DestinationConflict as conflict:
             self._rollback(committed)
             return self._skip(conflict)
@@ -391,12 +398,16 @@ class CrossFilesystemMover:
             return self._fail(pairs[0][0], f"Copy failed, source kept: {e}")
 
         self.report.backups_created += sum(1 for c in committed if c.backup)
-        self._queue_removal(pairs, st)
+        self._queue_removal(pairs, st, committed, digest)
         return True
 
     def _materialise_and_commit(self, pairs, st, materialise, committed, replaceable):
-        """One copy per destination filesystem; links within each filesystem"""
+        """One copy per destination filesystem; links within each filesystem.
+
+        Returns the source digest when the materialiser computes one (--verify).
+        """
         source = pairs[0][0]
+        digest = None
         if len(pairs) == 1:
             by_device = {None: [pairs[0][1]]}  # common case: no stat needed
         else:
@@ -412,7 +423,7 @@ class CrossFilesystemMover:
             temp = temp_path_in(dests[0].parent)
             self._track_temp_file(temp)
             try:
-                materialise(source, temp, st)
+                digest = materialise(source, temp, st) or digest
                 for dest in dests:
                     allowed = dest in replaceable
                     suffix = self.policy.backup_suffix if allowed else None
@@ -420,13 +431,14 @@ class CrossFilesystemMover:
             finally:
                 remove_quietly(temp)
                 self._untrack_temp_file(temp)
+        return digest
 
     @staticmethod
     def _data_size(st):
         return st.st_size if stat.S_ISREG(st.st_mode) else 0
 
-    def _queue_removal(self, pairs, st):
-        self._pending.append((pairs, st))
+    def _queue_removal(self, pairs, st, committed, digest):
+        self._pending.append((pairs, st, committed, digest))
         if stat.S_ISREG(st.st_mode):
             self._pending_bytes += st.st_size
         if (
@@ -444,20 +456,44 @@ class CrossFilesystemMover:
             for directory in self._sync_targets(batch):
                 sync_filesystem(directory)
         except OSError as e:
-            for pairs, _st in batch:
+            for pairs, *_ in batch:
                 self._fail(
                     pairs[0][0],
                     f"Destination could not be flushed to disk, source kept: {e}",
                 )
             return
-        for pairs, st in batch:
+        for pairs, st, committed, digest in batch:
+            if digest is not None and not self._verified(committed, digest):
+                self._rollback(committed)
+                self._fail(
+                    pairs[0][0],
+                    "Verification failed: the flushed destination differs from the "
+                    "source; source kept, destination removed",
+                )
+                continue
             removed = self._remove_sources(pairs)
             self.report.record_moved(removed, self._data_size(st), len(pairs) > 1)
+
+    def _verified(self, committed, digest):
+        """Re-read every distinct destination inode from disk and compare"""
+        inodes = set()
+        try:
+            for entry in committed:
+                key = scanner.inode_key(os.stat(entry.path))
+                if key not in inodes:
+                    inodes.add(key)
+                    if disk_digest(entry.path) != digest:
+                        return False
+        except OSError as e:
+            logger.error(f"Cannot read back {entry.path} for verification: {e}")
+            return False
+        self.report.verified_files += len(inodes)
+        return True
 
     @staticmethod
     def _sync_targets(batch):
         """One directory per destination device touched by the batch"""
-        parents = {dest.parent for pairs, _st in batch for _, dest in pairs}
+        parents = {dest.parent for pairs, *_ in batch for _, dest in pairs}
         targets = {}
         for parent in parents:
             targets.setdefault(os.stat(parent).st_dev, parent)

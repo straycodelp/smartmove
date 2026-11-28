@@ -52,6 +52,7 @@ sudo smv "/mnt/mergefs/dataset" "/mnt/archive" --comprehensive --verbose
 - `-b, --backup` - Rename an existing destination file to `NAME~` before overwriting it
 - `-S, --suffix SUFFIX` - Backup suffix (default `~`)
 - `-u, --update` - Overwrite only if the source is newer; otherwise leave it in place
+- `--verify` - Re-read each copied file from disk and compare its hash with the source before deleting the source (slower)
 - `--json` - Print only a JSON report on stdout (warnings and errors still go to stderr)
 - `--version` - Show version information
 
@@ -93,6 +94,12 @@ conflicts instead of overwriting them.
 
 Writeback errors are reported by `syncfs` on Linux 5.8 and later; on older kernels a
 disk error during the flush may go unnoticed.
+
+With `--verify`, the source is hashed (BLAKE2b) while it is copied; after the flush
+each destination is dropped from the page cache and **re-read from disk**, and its
+hash must match before the source is deleted. On a mismatch the source is kept, the
+bad copy is removed and a `--backup` is put back. This reads every file one more
+time, so it is slower; it has no effect on same-filesystem moves, which copy nothing.
 
 Symlinks, FIFOs and (as root) character and block devices are recreated as-is.
 Sockets are reported and left in place. When hardlinks would land on different
