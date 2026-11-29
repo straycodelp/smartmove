@@ -193,19 +193,41 @@ def parse_find_output(output: bytes) -> dict[InodeKey, list[Path]]:
 
 
 def run_find(root: Path) -> dict[InodeKey, list[Path]]:
-    """Index the hardlinks on the filesystem of root; RuntimeError on failure"""
+    """Index the hardlinks on the filesystem of root.
+
+    Directories find cannot read are skipped with one warning: links in them
+    are not found and stay in place (LINK-05). Any other failure raises
+    RuntimeError.
+    """
     try:
         result = subprocess.run(
             build_find_command(root),
             capture_output=True,
             timeout=FIND_TIMEOUT_SECONDS,
-            check=True,
+            env={**os.environ, "LC_ALL": "C"},  # find's messages in English
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError(
             f"Scanning {root} for hardlinks timed out after "
             f"{FIND_TIMEOUT_SECONDS} s; --outside-links=leave needs no scan"
         ) from None
-    except (subprocess.CalledProcessError, OSError) as e:
+    except OSError as e:
         raise RuntimeError(f"Scanning {root} for hardlinks failed: {e}") from e
+    if result.returncode != 0:
+        _check_find_errors(root, result)
     return parse_find_output(result.stdout)
+
+
+def _check_find_errors(root: Path, result: subprocess.CompletedProcess) -> None:
+    lines = os.fsdecode(result.stderr).splitlines()
+    others = [line for line in lines if not line.endswith(": Permission denied")]
+    if others or not lines:
+        detail = "; ".join(others) or "no error message"
+        raise RuntimeError(
+            f"Scanning {root} for hardlinks failed "
+            f"(find exit status {result.returncode}): {detail}"
+        )
+    logger.warning(
+        f"Scanning {root} for hardlinks: skipped {len(lines)} unreadable "
+        "directories; links in them stay in place"
+    )

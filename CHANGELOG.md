@@ -47,6 +47,8 @@ may change behaviour.
 - Directories lost owner, permissions and modification time.
 - Names with newlines or non-UTF-8 bytes broke hardlink detection.
 - Hardlinked data was counted once per link in the free-space check.
+- The hardlink scan failed on any unreadable directory of the filesystem;
+  unreadable directories are now skipped with a warning.
 
 ## [0.3.0] - 2026-06-07
 

@@ -148,7 +148,10 @@ Every option the command accepts, with the rules that define it.
   the source filesystem are found with a filesystem-wide scan and moved too, to
   the same path relative to the root of the destination filesystem (they may
   therefore end up outside DEST). The scan only runs when a file has more links
-  (`st_nlink`) than were found inside the sources.
+  (`st_nlink`) than were found inside the sources. Directories the scan cannot
+  read are skipped with one warning; links in them are not found and stay in
+  place, as in LINK-04. Any other scan failure stops the move before anything
+  is touched.
 - **LINK-06** An outside link that lies inside another source of the same run
   is moved to that source's destination, and that source is then reported as
   already moved.

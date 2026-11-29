@@ -133,11 +133,12 @@ class TestCrossFilesystemMover(unittest.TestCase):
     def test_hardlink_index_error_handling(self):
         with patch("subprocess.run") as mock_run:
             mock_run.return_value.returncode = 1
-            mock_run.return_value.stderr = "Permission denied"
+            mock_run.return_value.stdout = b""
+            mock_run.return_value.stderr = b"find: '/x': Permission denied\n"
 
             self.mover._build_hardlink_index()
 
-            # Should create empty index on error
+            # unreadable directories are skipped (LINK-05)
             self.assertEqual(self.mover.hardlink_index, {})
 
     def test_find_hardlinks_single_file(self):
@@ -404,6 +405,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             outside_links="move",
         )
         mock_result = MagicMock()
+        mock_result.returncode = 0
         mock_result.stdout = b""
         with patch.object(mover, "_detect_filesystem_type", return_value="ntfs"):
             with patch("subprocess.run", return_value=mock_result):
