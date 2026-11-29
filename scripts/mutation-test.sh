@@ -1,5 +1,5 @@
 #!/bin/sh
-# Mutation testing of the modules listed in [tool.mutmut] only_mutate.
+# Mutation testing, configured in [tool.mutmut] (pyproject.toml).
 # Arguments are passed to "mutmut run". Results: mutmut results / mutmut show NAME.
 set -eu
 cd "$(dirname "$0")/.."

@@ -70,9 +70,10 @@ Large-scale performance tests: `sudo make test-performance`.
 scripts/mutation-test.sh
 ```
 
-Runs [mutmut](https://github.com/boxed/mutmut) on the modules listed in
-`[tool.mutmut] only_mutate` (`pyproject.toml`). Every mutant must be killed. A
-mutant that cannot change behaviour is excluded on its line with
+Runs [mutmut](https://github.com/boxed/mutmut) on the whole package, except what
+`[tool.mutmut]` in `pyproject.toml` excludes: the progress bar and debug logging,
+which are not part of the contract with the user. Every other mutant must be
+killed. A mutant that cannot change behaviour is excluded on its line with
 `# pragma: no mutate (reason)`.
 
 ## Layout

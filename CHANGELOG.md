@@ -28,6 +28,10 @@ may change behaviour.
 - The filesystem-wide `find` runs only with `--outside-links=move`, and only when
   a hardlinked file has links outside the sources.
 
+### Removed
+
+- `--comprehensive`, `--source-scope`, `--no-hardlink-scan`.
+
 ### Fixed
 
 - Files on another filesystem with the same inode number were treated as
@@ -44,4 +48,32 @@ may change behaviour.
 - Names with newlines or non-UTF-8 bytes broke hardlink detection.
 - Hardlinked data was counted once per link in the free-space check.
 
+## [0.3.0] - 2026-06-07
+
+### Added
+
+- `--source-scope`: scan for hardlinks only inside the source.
+- `--no-hardlink-scan`: no hardlink detection.
+- Filesystem detection before the scan: skipped on vfat, fat32 and exFAT, a
+  warning on NTFS; `fuseblk` mounts resolved with `blkid`.
+
+### Changed
+
+- Root is no longer required.
+- Dependencies locked in `uv.lock`.
+
+## [0.2.0] - 2025-09-21
+
+### Added
+
+- Progress bar with rate and ETA, Unicode or ASCII.
+- `--no-progress`, `-v`, `--version`.
+
+### Changed
+
+- Python package with `core` and `utils` modules; imports changed.
+- `-v` disables the progress bar.
+
 [0.4.0]: https://github.com/straycodelp/smartmove/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/straycodelp/smartmove/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/straycodelp/smartmove/releases/tag/v0.2.0
