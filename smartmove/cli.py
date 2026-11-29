@@ -332,6 +332,8 @@ def run_all(args):
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    if not sys.platform.startswith("linux"):
+        parser.exit(EXIT_FAILED, "smv: SmartMove requires Linux\n")  # ENV-01
     configure_logging(args, parser)
 
     try:

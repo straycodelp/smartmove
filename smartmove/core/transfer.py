@@ -91,12 +91,8 @@ _LIBC = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
 
 
 def _libc_syncfs(fd: int) -> int:
-    """syncfs(2); falls back to sync(2) where syncfs is unavailable"""
-    syncfs = getattr(_LIBC, "syncfs", None)
-    if syncfs is None:
-        os.sync()
-        return 0
-    return syncfs(fd)
+    """syncfs(2): flushes only the filesystem holding fd"""
+    return _LIBC.syncfs(fd)
 
 
 def sync_filesystem(path: Path) -> None:

@@ -274,8 +274,10 @@ Every option the command accepts, with the rules that define it.
 
 ## 12. Environment (ENV)
 
-- **ENV-01** Linux only (uses `syncfs`, `/proc` conventions, `findmnt`).
-  Python 3.10 or later. Root is optional (META-04, ENTRY-02).
+- **ENV-01** Linux only (uses `syncfs`, `renameat2`, `findmnt`). On any
+  other system a move is refused before anything is touched (exit 1);
+  `--help` and `--version` still work. Python 3.10 or later. Root is optional
+  (META-04, ENTRY-02).
 - **ENV-02** External commands: `findmnt` and `blkid` (filesystem detection,
   used to skip the scan on filesystems without hardlinks and to warn on slow
   ones); `find` only for `--outside-links=move`.

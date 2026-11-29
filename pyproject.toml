@@ -15,6 +15,7 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: System Administrators",
     "Topic :: System :: Filesystems",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -61,7 +62,10 @@ exclude_lines = [
 # Mutation testing: scripts/mutation-test.sh (see CONTRIBUTING.md)
 [tool.mutmut]
 source_paths = ["smartmove"]
-only_mutate = ["smartmove/core/transfer.py", "smartmove/core/policy.py"]
+only_mutate = ["smartmove/*"]
+# Not part of the contract with the user: the progress bar, and debug logging
+do_not_mutate = ["smartmove/utils/progress.py"]
+do_not_mutate_patterns = ['logger\.debug\(']
 also_copy = ["tests", "docs"]
 # Under mutmut, collecting tests/scenarios first fails to import smartmove;
 # any plain test module first avoids it.

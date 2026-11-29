@@ -487,10 +487,6 @@ class _Libc:
         return self.result
 
 
-class _LibcWithoutSyncfs:
-    pass
-
-
 def _forbid_global_sync(monkeypatch):
     def no_global_sync():
         raise AssertionError("os.sync() flushes every filesystem")
@@ -528,19 +524,8 @@ def test_failed_flush_raises_with_the_errno_and_the_path(tmp_path, monkeypatch):
     assert exc.value.filename == str(tmp_path)
 
 
-@pytest.mark.spec("SAFE-03")
-def test_flush_falls_back_to_sync_without_syncfs(tmp_path, monkeypatch):
-    monkeypatch.setattr(transfer, "_LIBC", _LibcWithoutSyncfs())
-    synced = []
-    monkeypatch.setattr(transfer.os, "sync", lambda: synced.append(True))
-
-    sync_filesystem(tmp_path)
-
-    assert synced == [True]
-
-
 def test_real_libc_has_syncfs():
-    """Linux glibc and musl provide it; without it every flush is global"""
+    """glibc and musl provide syncfs(2) on every supported Linux"""
     assert getattr(transfer._LIBC, "syncfs", None) is not None
 
 

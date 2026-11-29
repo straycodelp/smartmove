@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from cli_runner import run_cli
 
 from smartmove import cli
 from smartmove.core import CrossFilesystemMover
@@ -532,3 +533,29 @@ class TestSmartMoveCLI(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+@pytest.mark.spec("ENV-01", "EXIT-03")
+@pytest.mark.parametrize("platform", ["darwin", "win32", "freebsd14"])
+def test_other_systems_are_refused_before_anything_moves(
+    tmp_path, monkeypatch, platform
+):
+    (tmp_path / "f").write_text("x")
+    monkeypatch.setattr(sys, "platform", platform)
+
+    result = run_cli(tmp_path / "f", tmp_path / "g")
+
+    assert result.returncode == 1
+    assert "smv: SmartMove requires Linux" in result.stderr
+    assert (tmp_path / "f").read_text() == "x" and not (tmp_path / "g").exists()
+
+
+@pytest.mark.spec("ENV-01", "OUT-05")
+@pytest.mark.parametrize("option", ["--help", "--version"])
+def test_help_and_version_work_on_other_systems(monkeypatch, option):
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+    result = run_cli(option)
+
+    assert result.returncode == 0
+    assert result.stdout
