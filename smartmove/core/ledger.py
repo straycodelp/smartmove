@@ -28,7 +28,7 @@ class RunLedger:
     os.lstat()/os.stat().
     """
 
-    def __init__(self, dry_run: bool = False):
+    def __init__(self, *, dry_run: bool):
         self.dry_run = dry_run
         self._virtual: dict[Path, Path] = {}  # planned entry -> what it will be
         self._virtual_trees: dict[Path, Path] = {}  # renamed dir -> source dir
@@ -74,7 +74,7 @@ class RunLedger:
     def record(self, path: Path, source=None) -> None:
         """An entry created by this run; in a dry run, `source` is what it will be"""
         self._entries.add(Path(path))
-        if self.dry_run and source is not None:
+        if source is not None:  # only dry runs pass one
             self._virtual[Path(path)] = Path(source)
 
     def record_tree(self, path: Path, source=None) -> None:
@@ -82,7 +82,7 @@ class RunLedger:
         In a dry run, `source` is the directory renamed there (its content will
         appear under path)."""
         self._trees.add(Path(path))
-        if self.dry_run and source is not None:
+        if source is not None:  # only dry runs pass one
             self._virtual_trees[Path(path)] = Path(source)
 
     # -- filesystem view ---------------------------------------------------
@@ -100,11 +100,15 @@ class RunLedger:
 
     def lstat(self, path) -> os.stat_result:
         path = Path(path)
+        # pragma: no mutate start (a real run's moved sources are gone anyway)
         return os.lstat(self._stands_for(path) if self.dry_run else path)
+        # pragma: no mutate end
 
     def stat(self, path) -> os.stat_result:
         path = Path(path)
+        # pragma: no mutate start (a real run's moved sources are gone anyway)
         return os.stat(self._stands_for(path) if self.dry_run else path)
+        # pragma: no mutate end
 
     def lexists(self, path) -> bool:
         try:

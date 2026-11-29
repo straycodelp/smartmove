@@ -9,6 +9,8 @@ import os
 import re
 import socket
 import stat
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -954,3 +956,71 @@ def test_a_source_directory_merged_into_an_existing_one_is_removed(cross_fs):
 
     assert (dst / "sub" / "f").read_text() == "x"
     assert not src.exists()
+
+
+# --- the filesystem scan with unreadable directories (LINK-05) ---------------
+
+
+def _find_result(returncode, stdout=b"", stderr=b""):
+    return subprocess.CompletedProcess(["find"], returncode, stdout, stderr)
+
+
+@pytest.mark.spec("LINK-05")
+def test_unreadable_directories_are_skipped_with_one_warning(monkeypatch, caplog):
+    records = b"1 2 /fs/a\x001 2 /fs/b\x00"
+    denied = (
+        b"find: '/fs/private': Permission denied\n"
+        b"find: '/fs/other/secret': Permission denied\n"
+    )
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(kwargs.get("env", {}).get("LC_ALL"))
+        return _find_result(1, records, denied)
+
+    monkeypatch.setattr(fs_module.scanner.subprocess, "run", fake_run)
+    with caplog.at_level(logging.WARNING):
+        index = fs_module.scanner.run_find(Path("/fs"))
+
+    assert index == {(1, 2): [Path("/fs/a"), Path("/fs/b")]}
+    assert calls == ["C"]  # messages in English, whatever the locale
+    assert caplog.messages == [
+        "Scanning /fs for hardlinks: skipped 2 unreadable directories; "
+        "links in them stay in place"
+    ]
+
+
+@pytest.mark.spec("LINK-05")
+def test_any_other_scan_failure_stops_the_move(monkeypatch):
+    def fake_run(cmd, **kwargs):
+        return _find_result(
+            1, b"", b"find: '/fs/x': Permission denied\nfind: I/O error\n"
+        )
+
+    monkeypatch.setattr(fs_module.scanner.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError) as exc:
+        fs_module.scanner.run_find(Path("/fs"))
+    assert str(exc.value) == (
+        "Scanning /fs for hardlinks failed (find exit status 1): find: I/O error"
+    )
+
+
+@pytest.mark.spec("LINK-05")
+def test_move_mode_works_next_to_an_unreadable_directory(cross_fs):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every directory")
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a": "A"})
+    (src_base / "outside").mkdir()
+    os.link(src / "a", src_base / "outside" / "a2")
+    (src_base / "private").mkdir()
+    os.chmod(src_base / "private", 0)
+    try:
+        mover = _mover(src, dst_base / "tree", dry_run=True, outside_links="move")
+        assert mover.find_hardlinks(src / "a") == [
+            src / "a",
+            src_base / "outside" / "a2",
+        ]
+    finally:
+        os.chmod(src_base / "private", 0o755)

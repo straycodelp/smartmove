@@ -43,33 +43,34 @@ class SameFilesystemMove:
         dry_run: bool,
         report: MoveReport,
         print_action,
-        ledger: RunLedger | None = None,
+        ledger: RunLedger,
     ):
         # Local import: filesystem imports this package's modules too
         from smartmove.core.filesystem import normalize_path
 
         self.source = normalize_path(source)
         self.dest = normalize_path(dest)
-        self.ledger = ledger if ledger is not None else RunLedger(dry_run=dry_run)
+        self.ledger = ledger
         self.policy = policy
         self.dry_run = dry_run
         self.report = report
         self._print_action = print_action
         self._merged_dirs = []  # source dirs whose contents were merged
 
-    def run(self) -> bool:
+    def run(self) -> None:
         source_is_dir = stat.S_ISDIR(os.lstat(self.source).st_mode)
         self._move_entry(self.source, self.dest, source_is_dir)
         if not self.dry_run:
             self._remove_emptied_dirs()
-        return self.report.ok
 
     def _merge_dir(self, src_dir: Path, dst_dir: Path) -> None:
         try:
             with os.scandir(src_dir) as iterator:
+                # pragma: no mutate start (follow_symlinks=None is false as well)
                 entries = sorted(
                     (e.name, e.is_dir(follow_symlinks=False)) for e in iterator
                 )
+                # pragma: no mutate end
         except OSError as e:
             self._fail(src_dir, f"Cannot read directory, left in place: {e.strerror}")
             return
@@ -81,7 +82,7 @@ class SameFilesystemMove:
         try:
             dst_st = self.ledger.lstat(dst)  # the dry-run view in a dry run
         except FileNotFoundError:
-            self._rename(src, dst, src_is_dir)
+            self._rename(src, dst, is_dir=src_is_dir)
             return
         dst_is_dir = stat.S_ISDIR(dst_st.st_mode)
         if src_is_dir and dst_is_dir:
@@ -113,7 +114,7 @@ class SameFilesystemMove:
         decision = self.policy.decide(src_st, [(dst, dst_st)])
         if decision is Decision.UP_TO_DATE:
             self.report.up_to_date.append(dst)
-            self._print_action(f"Up to date, left in place: {src}")
+            self._print_action(f"Up to date, left in place: {dst}")
         elif decision is Decision.SKIP:
             self._skip(
                 DestinationConflict(
@@ -121,9 +122,9 @@ class SameFilesystemMove:
                 )
             )
         else:
-            self._rename(src, dst, False, replace=True)
+            self._rename(src, dst, replace=True)
 
-    def _rename(self, src: Path, dst: Path, is_dir: bool, replace=False) -> None:
+    def _rename(self, src: Path, dst: Path, is_dir=False, replace=False) -> None:
         action = f"{src} → {dst}"
         if self.dry_run:
             verb = "Would replace" if replace else "Would move"

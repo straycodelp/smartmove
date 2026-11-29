@@ -64,7 +64,7 @@ class FileMover:
             update=update,
             interactive=interactive,
             suffix=backup_suffix,
-            ask=self._dry_run_ask(ask) if dry_run else ask,
+            ask=self._dry_run_question if dry_run else ask,
         )
         self.report = MoveReport(
             source=str(self.source_path),
@@ -105,14 +105,10 @@ class FileMover:
                 f"'{self.source_path}' and '{self.dest_path}' are the same file"
             )
 
-    def _dry_run_ask(self, ask):
-        """In a dry run nothing is replaced: show the question, assume yes"""
-
-        def preview(question):
-            self._print_action(f"Would ask: {question}?")
-            return True
-
-        return preview if ask is not None else None
+    def _dry_run_question(self, question: str) -> bool:
+        """In a dry run nothing is replaced: show the question, assume yes (DRY-03)"""
+        self._print_action(f"Would ask: {question}?")
+        return True
 
     def _print_action(self, message):
         """Print action with timestamp unless quiet mode"""
@@ -144,7 +140,7 @@ class FileMover:
     def _simple_move(self):
         """Same-filesystem move via rename(2): hardlinks stay intact"""
         self.report.method = "rename"
-        return SameFilesystemMove(
+        SameFilesystemMove(
             self.source_path,
             self.dest_path,
             self.policy,
@@ -168,8 +164,9 @@ class FileMover:
             ledger=self.ledger,
         )
         if self._source_is_directory():
-            return cross_mover.move_directory()
-        return cross_mover.move_file()
+            cross_mover.move_directory()
+        else:
+            cross_mover.move_file()
 
     def move(self):
         """Move; False if anything failed (details in self.report)"""
@@ -192,16 +189,16 @@ class FileMover:
         if self._detect_same_filesystem():
             logger.debug("Using simple move for same filesystem")
             try:
-                success = self._simple_move()
+                self._simple_move()
             except CrossDeviceRename:
                 logger.info("rename refused across mounts, copying instead")
                 self.report.method = "copy"
-                success = self._cross_filesystem_move()
+                self._cross_filesystem_move()
         else:
             logger.info("Cross-filesystem operation detected")
-            success = self._cross_filesystem_move()
+            self._cross_filesystem_move()
 
-        success = bool(success) and self.report.ok
+        success = self.report.ok
         self._log_summary()
         if success:
             action = (
