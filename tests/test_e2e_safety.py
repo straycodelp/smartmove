@@ -178,8 +178,27 @@ class TestNestedMountInDestination:
         assert h2.stat().st_ino == h3.stat().st_ino and h2.stat().st_nlink == 2
         assert h1.stat().st_nlink == 1
         assert h1.stat().st_dev != h2.stat().st_dev
-        assert any("filesystems" in r.getMessage() for r in caplog.records)
+        assert (
+            f"Hardlinks of {src / 'h1'} span 2 destination filesystems: "
+            "one copy per filesystem, links kept within each"
+        ) in caplog.messages
         assert not src.exists()
+
+    @pytest.mark.spec("LINK-07", "VERIFY-01")
+    def test_every_copy_of_a_split_group_is_verified(self, three_filesystems):
+        loopfs, a, c = three_filesystems
+        src = a / "src"
+        (src / "nested").mkdir(parents=True)
+        (src / "h1").write_text("shared")
+        os.link(src / "h1", src / "nested" / "h2")
+        dest = c / "src"
+        (dest / "nested").mkdir(parents=True)
+        loopfs.mount(dest / "nested")
+
+        mover = FileMover(src, c, show_progress=False, quiet=True, verify=True)
+        assert mover.move() is True
+
+        assert mover.report.verified_files == 2  # one inode per filesystem
 
 
 class TestBindMountAliases:

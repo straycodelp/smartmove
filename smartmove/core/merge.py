@@ -124,7 +124,9 @@ class SameFilesystemMove:
         else:
             self._rename(src, dst, replace=True)
 
+    # pragma: no mutate start (a file recorded as a tree is still just that path)
     def _rename(self, src: Path, dst: Path, is_dir=False, replace=False) -> None:
+        # pragma: no mutate end
         action = f"{src} → {dst}"
         if self.dry_run:
             verb = "Would replace" if replace else "Would move"

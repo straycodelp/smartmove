@@ -306,3 +306,40 @@ def test_verbose_transcript_of_skips_and_up_to_date_files(trees, capsys):
         "DRY RUN - Previewing actions only",
         f"Would skip: {dst / 'sub' / 'b'}",
     ]
+
+
+@pytest.mark.spec("CONFL-05")
+def test_no_free_backup_name_is_a_conflict_on_the_same_filesystem(trees, monkeypatch):
+    from smartmove.core import transfer
+
+    src, dst = trees
+    (dst / "a").write_text("old")
+    (dst / "a~").write_text("taken")
+    monkeypatch.setattr(transfer, "MAX_BACKUP_NUMBER", 0)
+    mover = _move(src / "a", dst / "a", backup=True)
+    assert mover.report.skipped == [(dst / "a", "No free backup name")]
+    assert (dst / "a").read_text() == "old" and (src / "a").exists()
+
+
+@pytest.mark.spec("OUT-01")
+def test_a_failed_rename_is_an_error_naming_the_source(trees, monkeypatch, caplog):
+    src, dst = trees
+
+    def fail(source, dest):
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(merge_module, "rename_no_clobber", fail)
+    with caplog.at_level(logging.ERROR):
+        _move(src / "a", dst / "a")
+    assert (
+        f"Move failed, source kept: [Errno 5] I/O error: {src / 'a'}" in caplog.messages
+    )
+
+
+@pytest.mark.spec("DRY-02")
+def test_a_dry_run_without_a_given_ledger_still_plans(trees):
+    src, dst = trees
+    mover = FileMover(src / "a", dst / "a", dry_run=True, quiet=True)
+    mover.move()
+    assert not mover.ledger.lexists(src / "a")  # planned as moved
+    assert (src / "a").exists()

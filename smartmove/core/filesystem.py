@@ -74,10 +74,8 @@ class CrossFilesystemMover:
         dest_path,
         *,
         dry_run=False,
-        # pragma: no mutate start (output defaults; FileMover always passes both)
-        quiet=False,
-        show_progress=True,
-        # pragma: no mutate end
+        quiet,
+        show_progress,
         outside_links="leave",
         report=None,
         policy=None,
@@ -109,7 +107,6 @@ class CrossFilesystemMover:
         self.source_root = self._find_mount_point(self.source_path)
         self.dest_root = self._find_mount_point(self.dest_path)
         self.hardlink_index = None
-        self._scanned_devices = set()
 
         self._validate_permissions()
         self.source_scan = self._scan_source()
@@ -186,14 +183,17 @@ class CrossFilesystemMover:
     # ------------------------------------------------------------------
 
     def _build_hardlink_index(self):
-        """Build the filesystem-wide hardlink index (--outside-links=move only)"""
+        """Index the hardlinks of the source filesystem, once (--outside-links=move)"""
         if self.hardlink_index is not None:
             return
         self.hardlink_index = {}
 
         if self.outside_links == "leave":
             return  # LINK-04: never scan
-        self._index_filesystem(self.source_root, os.stat(self.source_root).st_dev)
+        # Only the source filesystem: a filesystem mounted inside a source lies
+        # wholly inside it, so its links are already known from the source scan
+        if self._filesystem_supports_scan(self.source_root):
+            self.hardlink_index.update(scanner.run_find(self.source_root))
 
     def _filesystem_supports_scan(self, mount_point):
         fstype = self._detect_filesystem_type(mount_point)
@@ -210,18 +210,6 @@ class CrossFilesystemMover:
                 "needs no scan."
             )
         return True
-
-    def _ensure_device_indexed(self, path, st):
-        """Index the filesystem holding path (e.g. a mount nested in the source)"""
-        self._build_hardlink_index()
-        if st.st_dev not in self._scanned_devices:
-            self._index_filesystem(self._find_mount_point(path), st.st_dev)
-
-    def _index_filesystem(self, mount_point, device):
-        """Add the hardlinks of one filesystem to the index, once"""
-        self._scanned_devices.add(device)
-        if self._filesystem_supports_scan(mount_point):
-            self.hardlink_index.update(scanner.run_find(mount_point))
 
     def find_hardlinks(self, file_path):
         """Return all verified paths sharing file_path's (device, inode)"""
@@ -241,7 +229,7 @@ class CrossFilesystemMover:
             candidates += self.ledger.links_in_other_sources(key, self.source_path)
         if len(candidates) < st.st_nlink and self.outside_links == "move":
             # Links outside every source: only a filesystem scan finds them
-            self._ensure_device_indexed(file_path, st)
+            self._build_hardlink_index()
             # pragma: no mutate start (the index also holds the inside links)
             candidates += self.hardlink_index.get(key, [])
             # pragma: no mutate end

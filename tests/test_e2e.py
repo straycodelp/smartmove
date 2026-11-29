@@ -413,6 +413,7 @@ class TestLargeScalePerformance(unittest.TestCase):
                 dry_run=True,
                 quiet=True,
                 outside_links="move",
+                show_progress=False,
             )
 
             mover._build_hardlink_index()

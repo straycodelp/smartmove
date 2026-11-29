@@ -461,6 +461,7 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.dest_file,
                     dry_run=False,
                     quiet=True,
+                    show_progress=False,
                 )
 
             self.assertIn("Cannot read source", str(context.exception))
@@ -483,6 +484,7 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.dest_file,
                     dry_run=False,
                     quiet=True,
+                    show_progress=False,
                 )
 
             self.assertIn("Cannot write to destination", str(context.exception))
@@ -497,6 +499,7 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.dest_file,
                     dry_run=False,
                     quiet=True,
+                    show_progress=False,
                 )
 
             self.assertIn("Cannot check destination space", str(context.exception))

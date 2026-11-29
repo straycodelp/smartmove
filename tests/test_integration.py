@@ -172,6 +172,7 @@ class TestSmartMoveIntegration(unittest.TestCase):
                 self.dest_dir / "moved",
                 dry_run=True,
                 quiet=True,
+                show_progress=False,
             )
 
             mapped_dest = cross_mover.map_hardlink_destination(outside_file)
@@ -189,6 +190,7 @@ class TestSmartMoveIntegration(unittest.TestCase):
             self.dest_dir / "moved.txt",
             dry_run=True,
             quiet=True,
+            show_progress=False,
         )
 
         self.assertIsInstance(cross_mover.source_root, Path)
@@ -318,6 +320,7 @@ class TestSmartMoveIntegration(unittest.TestCase):
             self.dest_dir / "moved",
             dry_run=True,
             quiet=True,
+            show_progress=False,
         )
 
         with patch("subprocess.run") as mock_run:
@@ -457,7 +460,11 @@ class TestMountPointDetection(unittest.TestCase):
     def test_find_mount_point_method_exists(self):
 
         mover = CrossFilesystemMover(
-            self.source_dir, self.dest_dir, dry_run=True, quiet=True
+            self.source_dir,
+            self.dest_dir,
+            dry_run=True,
+            quiet=True,
+            show_progress=False,
         )
 
         self.assertIsInstance(mover.source_root, Path)
@@ -484,7 +491,7 @@ class TestMountPointDetection(unittest.TestCase):
             CrossFilesystemMover, "_find_mount_point", return_value=self.temp_dir
         ):
             mover = CrossFilesystemMover(
-                source_file, dest_file, dry_run=True, quiet=True
+                source_file, dest_file, dry_run=True, quiet=True, show_progress=False
             )
 
             outside_file = self.temp_dir / "outside_scope.txt"
@@ -523,7 +530,7 @@ class TestCrossScopeHardlinks(unittest.TestCase):
             CrossFilesystemMover, "_find_mount_point", side_effect=mock_find_mount_point
         ):
             mover = CrossFilesystemMover(
-                source_file, dest_file, dry_run=True, quiet=True
+                source_file, dest_file, dry_run=True, quiet=True, show_progress=False
             )
 
             mapped_dest = mover.map_hardlink_destination(outside_file)
@@ -601,7 +608,7 @@ class TestLoggingAccuracy(unittest.TestCase):
             CrossFilesystemMover, "_find_mount_point", return_value=self.temp_dir
         ):
             mover = CrossFilesystemMover(
-                source_file, dest_file, dry_run=True, quiet=True
+                source_file, dest_file, dry_run=True, quiet=True, show_progress=False
             )
 
             mapped = mover.map_hardlink_destination(external_file)
@@ -673,10 +680,7 @@ class TestEdgeCaseHandling(unittest.TestCase):
         dest_file = self.dest_dir / "moved.txt"
 
         mover = CrossFilesystemMover(
-            source_file,
-            dest_file,
-            dry_run=True,
-            quiet=True,
+            source_file, dest_file, dry_run=True, quiet=True, show_progress=False
         )
 
         # Check temp file tracking capability
@@ -693,10 +697,7 @@ class TestEdgeCaseHandling(unittest.TestCase):
         dest_file = self.dest_dir / "moved.txt"
 
         mover = CrossFilesystemMover(
-            source_file,
-            dest_file,
-            dry_run=False,
-            quiet=True,
+            source_file, dest_file, dry_run=False, quiet=True, show_progress=False
         )
 
         with patch(

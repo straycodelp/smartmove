@@ -81,6 +81,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dry_run=True,
             quiet=True,
             outside_links="move",
+            show_progress=False,
         )
 
     def test_mount_point_detection(self):
@@ -174,7 +175,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
                 Path("/does/not/exist"),
             ]
         }
-        self.mover._scanned_devices.add(st.st_dev)
 
         hardlinks = self.mover.find_hardlinks(test_file)
 
@@ -187,7 +187,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
 
         def mock_build_index():
             self.mover.hardlink_index = {}
-            self.mover._scanned_devices.add(test_file.stat().st_dev)
 
         with patch.object(
             self.mover, "_build_hardlink_index", side_effect=mock_build_index
@@ -221,6 +220,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dest,
             dry_run=False,
             quiet=True,
+            show_progress=False,
             **kwargs,
         )
 
@@ -234,7 +234,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
     def _preset_index(self, mover, *paths):
         st = paths[0].stat()
         mover.hardlink_index = {(st.st_dev, st.st_ino): list(paths)}
-        mover._scanned_devices.add(st.st_dev)
 
     def _assert_group_untouched(self, test_file, link_file):
         self.assertEqual(test_file.stat().st_nlink, 2)
@@ -305,6 +304,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
                     self.dest_dir,
                     dry_run=False,
                     quiet=True,
+                    show_progress=False,
                 )
 
             self.assertIn("Cannot calculate source size", str(context.exception))
@@ -317,6 +317,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
+            show_progress=False,
         )
 
         mapped = mover.map_hardlink_destination(outside_file)
@@ -355,6 +356,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dry_run=True,
             quiet=True,
             outside_links="move",
+            show_progress=False,
         )
 
         # Mock subprocess to timeout
@@ -376,6 +378,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
+            show_progress=False,
         )
         with patch("subprocess.run") as mock_run:
             mover._build_hardlink_index()
@@ -389,6 +392,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dry_run=True,
             quiet=True,
             outside_links="move",
+            show_progress=False,
         )
         with patch.object(mover, "_detect_filesystem_type", return_value="vfat"):
             with patch("subprocess.run") as mock_run:
@@ -403,6 +407,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dry_run=True,
             quiet=True,
             outside_links="move",
+            show_progress=False,
         )
         mock_result = MagicMock()
         mock_result.returncode = 0
@@ -421,6 +426,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
+            show_progress=False,
         )
         findmnt_result = MagicMock()
         findmnt_result.stdout = "fuseblk /dev/sdc1\n"
@@ -437,6 +443,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
+            show_progress=False,
         )
         with patch("subprocess.run", side_effect=FileNotFoundError):
             fstype = mover._detect_filesystem_type(self.source_dir)
@@ -500,6 +507,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dry_run=True,
             quiet=True,
             outside_links="move",
+            show_progress=False,
         )
 
         with patch("subprocess.run", side_effect=OSError("Command not found")):
@@ -519,6 +527,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
+            show_progress=False,
         )
 
         with patch.object(Path, "stat", side_effect=OSError("Permission denied")):
@@ -531,6 +540,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=False,
             quiet=True,
+            show_progress=False,
         )
 
         temp_file = self.temp_dir / "temp_test.txt"
@@ -552,6 +562,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir / "moved_dir",
             dry_run=False,
             quiet=True,
+            show_progress=False,
         )
 
         with patch.object(real_mover, "_find_mount_point", return_value=self.temp_dir):
@@ -648,6 +659,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.temp_dir / "dest.txt",
             dry_run=True,
             quiet=True,
+            show_progress=False,
         )
 
         self.assertEqual(mover.source_scan.entries, 1)
@@ -665,6 +677,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.temp_dir / "dest_dir",
             dry_run=True,
             quiet=True,
+            show_progress=False,
         )
 
         self.assertEqual(mover.source_scan.entries, 5)
@@ -792,7 +805,9 @@ class TestPerformanceOptimizations(unittest.TestCase):
             source_dir.mkdir()
             dest_dir.mkdir()
 
-            mover = CrossFilesystemMover(source_dir, dest_dir, dry_run=True, quiet=True)
+            mover = CrossFilesystemMover(
+                source_dir, dest_dir, dry_run=True, quiet=True, show_progress=False
+            )
 
             # Mock subprocess to count calls
             with patch("subprocess.run") as mock_run:

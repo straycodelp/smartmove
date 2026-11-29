@@ -338,7 +338,6 @@ def test_inode_collision_with_different_identity_is_not_a_hardlink(
     def init_with_colliding_index(self, *args, **kwargs):
         real_init(self, *args, **kwargs)
         self.hardlink_index = {key: [src / "a", src / "a2", impostor]}
-        self._scanned_devices.add(key[0])
 
     monkeypatch.setattr(CrossFilesystemMover, "__init__", init_with_colliding_index)
     monkeypatch.setattr(os, "lstat", lstat_with_collision)
