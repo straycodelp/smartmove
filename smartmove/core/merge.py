@@ -89,7 +89,7 @@ class SameFilesystemMove:
         elif src_is_dir or dst_is_dir:
             self._skip(
                 DestinationConflict(
-                    dst, "Cannot replace a directory with a file or vice versa", False
+                    dst, "Cannot replace a directory with a file or vice versa"
                 )
             )
         else:
@@ -100,15 +100,13 @@ class SameFilesystemMove:
         if os.path.samestat(src_st, dst_st):
             # rename(2) onto another link of the same inode silently does nothing
             self._skip(
-                DestinationConflict(
-                    dst, "Source and destination are the same file", False
-                )
+                DestinationConflict(dst, "Source and destination are the same file")
             )
             return
         if dst in self.ledger:
             self._skip(
                 DestinationConflict(
-                    dst, "Would overwrite an entry created earlier in this run", False
+                    dst, "Would overwrite an entry created earlier in this run"
                 )
             )
             return

@@ -80,7 +80,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=self.dir_manager,
             outside_links="move",
         )
 
@@ -174,7 +173,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
                 Path("/does/not/exist"),
             ]
         }
-        self.mover._index_covers_all_devices = True
+        self.mover._scanned_devices.add(st.st_dev)
 
         hardlinks = self.mover.find_hardlinks(test_file)
 
@@ -187,7 +186,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
 
         def mock_build_index():
             self.mover.hardlink_index = {}
-            self.mover._index_covers_all_devices = True
+            self.mover._scanned_devices.add(test_file.stat().st_dev)
 
         with patch.object(
             self.mover, "_build_hardlink_index", side_effect=mock_build_index
@@ -221,7 +220,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             dest,
             dry_run=False,
             quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
             **kwargs,
         )
 
@@ -235,7 +233,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
     def _preset_index(self, mover, *paths):
         st = paths[0].stat()
         mover.hardlink_index = {(st.st_dev, st.st_ino): list(paths)}
-        mover._index_covers_all_devices = True
+        mover._scanned_devices.add(st.st_dev)
 
     def _assert_group_untouched(self, test_file, link_file):
         self.assertEqual(test_file.stat().st_nlink, 2)
@@ -288,11 +286,8 @@ class TestCrossFilesystemMover(unittest.TestCase):
                     return real_link(src, dst, *args, **kwargs)
 
                 with patch("os.link", side_effect=failing_link):
-                    success = mover.move_hardlink_group(
-                        test_file, self.dest_dir / "test.txt"
-                    )
+                    mover.move_entry(test_file, self.dest_dir / "test.txt")
 
-                self.assertFalse(success)
                 self.assertFalse((self.dest_dir / "test.txt").exists())
                 self.assertFalse((self.dest_dir / "link.txt").exists())
                 self._assert_group_untouched(test_file, link_file)
@@ -309,7 +304,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
                     self.dest_dir,
                     dry_run=False,
                     quiet=True,
-                    dir_manager=DirectoryManager(),
                 )
 
             self.assertIn("Cannot calculate source size", str(context.exception))
@@ -322,7 +316,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=DirectoryManager(),
         )
 
         mapped = mover.map_hardlink_destination(outside_file)
@@ -347,9 +340,9 @@ class TestCrossFilesystemMover(unittest.TestCase):
             return real_commit(temp, final, *args, **kwargs)
 
         with patch.object(fs_module, "commit", side_effect=flaky_commit):
-            success = mover.move_hardlink_group(test_file, self.dest_dir / "moved.txt")
+            mover.move_entry(test_file, self.dest_dir / "moved.txt")
 
-        self.assertFalse(success)
+        self.assertTrue(mover.report.failed)
         self.assertEqual(len(calls), 2)
         self.assertFalse((self.dest_dir / "moved.txt").exists())
         self._assert_group_untouched(test_file, link_file)
@@ -360,7 +353,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=DirectoryManager(),
             outside_links="move",
         )
 
@@ -383,7 +375,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=DirectoryManager(),
         )
         with patch("subprocess.run") as mock_run:
             mover._build_hardlink_index()
@@ -396,7 +387,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=DirectoryManager(),
             outside_links="move",
         )
         with patch.object(mover, "_detect_filesystem_type", return_value="vfat"):
@@ -411,7 +401,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=DirectoryManager(),
             outside_links="move",
         )
         mock_result = MagicMock()
@@ -430,7 +419,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=DirectoryManager(),
         )
         findmnt_result = MagicMock()
         findmnt_result.stdout = "fuseblk /dev/sdc1\n"
@@ -447,13 +435,12 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=DirectoryManager(),
         )
         with patch("subprocess.run", side_effect=FileNotFoundError):
             fstype = mover._detect_filesystem_type(self.source_dir)
         self.assertEqual(fstype, "unknown")
 
-    def test_move_hardlink_group_skips_processed_inodes(self):
+    def test_an_entry_moved_with_its_group_is_not_moved_again(self):
         test_file = self.source_dir / "test.txt"
         test_file.write_text("test content")
         dest_file = self.dest_dir / "moved.txt"
@@ -461,18 +448,20 @@ class TestCrossFilesystemMover(unittest.TestCase):
         # Mark file as already processed (e.g. as part of a hardlink group)
         self.mover.handled_paths.add(test_file)
 
-        success = self.mover.move_hardlink_group(test_file, dest_file)
+        self.mover.move_entry(test_file, dest_file)
 
-        self.assertTrue(success, "Should succeed for already processed inode")
+        self.assertEqual(self.mover.report.failed, [])
+        self.assertEqual(self.mover.report.entries_moved, 0)
 
     def test_dry_run_preserves_source_files(self):
         test_file = self.source_dir / "test.txt"
         test_file.write_text("test content")
         dest_file = self.dest_dir / "moved.txt"
 
-        success = self.mover.move_hardlink_group(test_file, dest_file)
+        self.mover.move_entry(test_file, dest_file)
 
-        self.assertTrue(success, "Dry-run should report success")
+        self.assertEqual(self.mover.report.failed, [])
+        self.assertEqual(self.mover.report.entries_moved, 1)
         self.assertTrue(test_file.exists(), "Source file should still exist in dry-run")
         self.assertFalse(
             dest_file.exists(), "Destination file should not be created in dry-run"
@@ -508,7 +497,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=DirectoryManager(),
             outside_links="move",
         )
 
@@ -529,7 +517,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=True,
             quiet=True,
-            dir_manager=DirectoryManager(),
         )
 
         with patch.object(Path, "stat", side_effect=OSError("Permission denied")):
@@ -542,13 +529,12 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir,
             dry_run=False,
             quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
         )
 
         temp_file = self.temp_dir / "temp_test.txt"
         temp_file.write_text("temp")
 
-        mover._track_temp_file(temp_file)
+        mover.temp_files.add(temp_file)
         self.assertIn(temp_file, mover.temp_files)
 
         mover._cleanup_temp_files()
@@ -564,7 +550,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.dest_dir / "moved_dir",
             dry_run=False,
             quiet=True,
-            dir_manager=DirectoryManager(dry_run=False),
         )
 
         with patch.object(real_mover, "_find_mount_point", return_value=self.temp_dir):
@@ -652,7 +637,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
 
             self.assertEqual(captured_output.getvalue(), "")
 
-    def test_get_total_file_count_single_file(self):
+    def test_source_scan_counts_a_single_file(self):
         source_file = self.temp_dir / "single.txt"
         source_file.write_text("content")
 
@@ -661,13 +646,11 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.temp_dir / "dest.txt",
             dry_run=True,
             quiet=True,
-            dir_manager=None,
         )
 
-        count = mover._get_total_file_count()
-        self.assertEqual(count, 1)
+        self.assertEqual(mover.source_scan.entries, 1)
 
-    def test_get_total_file_count_directory(self):
+    def test_source_scan_counts_directory_entries(self):
         test_dir = self.temp_dir / "test_dir"
         test_dir.mkdir()
 
@@ -680,11 +663,9 @@ class TestCrossFilesystemMover(unittest.TestCase):
             self.temp_dir / "dest_dir",
             dry_run=True,
             quiet=True,
-            dir_manager=None,
         )
 
-        count = mover._get_total_file_count()
-        self.assertEqual(count, 5)
+        self.assertEqual(mover.source_scan.entries, 5)
 
     def test_progress_reporter_unicode_detection_exception(self):
 

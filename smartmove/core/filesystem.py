@@ -42,7 +42,7 @@ from smartmove.core.transfer import (
     temp_path_in,
     undo_commit,
 )
-from smartmove.utils import DirectoryManager, ProgressReporter
+from smartmove.utils import ProgressReporter
 
 logger = logging.getLogger(__name__)
 
@@ -72,9 +72,9 @@ class CrossFilesystemMover:
         self,
         source_path,
         dest_path,
+        *,
         dry_run=False,
         quiet=False,
-        dir_manager=None,
         show_progress=True,
         outside_links="leave",
         report=None,
@@ -86,7 +86,6 @@ class CrossFilesystemMover:
         self.dest_path = normalize_path(dest_path)
         self.dry_run = dry_run
         self.quiet = quiet
-        self.dir_manager = dir_manager or DirectoryManager(dry_run)
         if outside_links not in OUTSIDE_LINKS_MODES:
             raise ValueError(f"Invalid outside_links mode: {outside_links!r}")
         self.outside_links = outside_links
@@ -98,7 +97,6 @@ class CrossFilesystemMover:
         self.verbose_mode = logging.getLogger().getEffectiveLevel() <= logging.INFO
 
         self.handled_paths = set()
-        self.inode_link_counts = {}
         self.temp_files = set()
         self._created_dirs = []  # (dest_dir, source_dir_stat), top-down order
         self._dirs_ok = set()  # source dirs whose destination directory is ready
@@ -110,7 +108,6 @@ class CrossFilesystemMover:
         self.dest_root = self._find_mount_point(self.dest_path)
         self.hardlink_index = None
         self._scanned_devices = set()
-        self._index_covers_all_devices = False
 
         self._validate_permissions()
         self.source_scan = self._scan_source()
@@ -128,18 +125,10 @@ class CrossFilesystemMover:
     def _cleanup_temp_files(self):
         """Last attempt at removing temporaries left by a failed or interrupted
         removal (SAFE-07); one that still cannot be removed is a failure"""
-        for temp_file in list(self.temp_files):
-            if remove_quietly(temp_file):
-                logger.debug(f"Cleaned up temp file: {temp_file}")
-            else:
+        for temp_file in sorted(self.temp_files):
+            if not remove_quietly(temp_file):
                 self._fail(temp_file, "Temporary file could not be removed")
-            self.temp_files.discard(temp_file)
-
-    def _track_temp_file(self, temp_file):
-        self.temp_files.add(temp_file)
-
-    def _untrack_temp_file(self, temp_file):
-        self.temp_files.discard(temp_file)
+        self.temp_files.clear()
 
     def _validate_permissions(self):
         """Check read/write permissions before operation"""
@@ -199,19 +188,8 @@ class CrossFilesystemMover:
         self.hardlink_index = {}
 
         if self.outside_links == "leave":
-            self._index_covers_all_devices = True  # LINK-04: never scan
-            return
-
-        if not self._filesystem_supports_scan(self.source_root):
-            self._index_covers_all_devices = True
-            return
-
-        self._scanned_devices.add(os.stat(self.source_root).st_dev)
-        self.hardlink_index.update(scanner.run_find(self.source_root))
-        total = sum(len(paths) for paths in self.hardlink_index.values())
-        logger.debug(
-            f"Indexed {len(self.hardlink_index)} hardlink groups ({total} files)"
-        )
+            return  # LINK-04: never scan
+        self._index_filesystem(self.source_root, os.stat(self.source_root).st_dev)
 
     def _filesystem_supports_scan(self, mount_point):
         fstype = self._detect_filesystem_type(mount_point)
@@ -232,12 +210,13 @@ class CrossFilesystemMover:
     def _ensure_device_indexed(self, path, st):
         """Index the filesystem holding path (e.g. a mount nested in the source)"""
         self._build_hardlink_index()
-        if self._index_covers_all_devices or st.st_dev in self._scanned_devices:
-            return
-        self._scanned_devices.add(st.st_dev)
-        mount_point = self._find_mount_point(path)
+        if st.st_dev not in self._scanned_devices:
+            self._index_filesystem(self._find_mount_point(path), st.st_dev)
+
+    def _index_filesystem(self, mount_point, device):
+        """Add the hardlinks of one filesystem to the index, once"""
+        self._scanned_devices.add(device)
         if self._filesystem_supports_scan(mount_point):
-            logger.debug(f"Indexing nested filesystem {mount_point}")
             self.hardlink_index.update(scanner.run_find(mount_point))
 
     def find_hardlinks(self, file_path):
@@ -270,8 +249,6 @@ class CrossFilesystemMover:
                 continue  # unreadable, or an alias (bind mount) of a known entry
             dirents.add(dirent)
             verified.append(candidate)
-        if len(verified) > 1:
-            logger.debug(f"Found {len(verified)} hardlinks for inode {key}")
         return verified
 
     @staticmethod
@@ -318,40 +295,29 @@ class CrossFilesystemMover:
     # Moving entries
     # ------------------------------------------------------------------
 
-    def move_entry(self, source, dest):
-        """Move one non-directory entry (file, symlink, fifo, device)"""
+    def move_entry(self, source, dest) -> None:
+        """Move one non-directory entry (file, symlink, fifo, device); the
+        outcome is recorded in the report"""
         source, dest = Path(source), Path(dest)
         if source in self.handled_paths:
-            return True
+            return  # moved with its hardlink group
         try:
             st = os.lstat(source)
         except OSError as e:
-            return self._fail(source, f"Cannot read source: {e}")
-
+            self._fail(source, f"Cannot read source: {e}")
+            return
         mode = st.st_mode
         if stat.S_ISREG(mode):
-            return self.move_hardlink_group(source, dest)
-        self.handled_paths.add(source)
-        if stat.S_ISLNK(mode):
-            return self._transfer([(source, dest)], st, copy_symlink)
-        if stat.S_ISFIFO(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
-            return self._transfer([(source, dest)], st, copy_special)
-        return self._fail(source, "Unsupported file type (socket), left in place")
+            self._move_hardlink_group(source, dest, st)
+        elif stat.S_ISLNK(mode):
+            self._transfer([(source, dest)], st, copy_symlink)
+        elif stat.S_ISFIFO(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
+            self._transfer([(source, dest)], st, copy_special)
+        else:
+            self._fail(source, "Unsupported file type (socket), left in place")
 
-    def move_hardlink_group(self, source_file, dest_file):
+    def _move_hardlink_group(self, source_file, dest_file, st) -> None:
         """Move a regular file together with all its known hardlinks"""
-        source_file, dest_file = Path(source_file), Path(dest_file)
-        if source_file in self.handled_paths:
-            logger.debug(f"Skipping already processed file {source_file}")
-            return True
-        try:
-            st = os.lstat(source_file)
-        except OSError as e:
-            return self._fail(source_file, f"Cannot read source: {e}")
-
-        logger.debug(
-            f"{'Would process' if self.dry_run else 'Processing'}: {source_file}"
-        )
         links = self.find_hardlinks(source_file)
         pairs = [(source_file, dest_file)]
         try:
@@ -359,28 +325,27 @@ class CrossFilesystemMover:
                 pairs.append((link, self.map_hardlink_destination(link)))
         except ValueError as e:
             self.handled_paths.update(links)
-            return self._fail(source_file, f"Cannot map hardlink destination: {e}")
+            self._fail(source_file, f"Cannot map hardlink destination: {e}")
+            return
 
         self.handled_paths.update(src for src, _ in pairs)
-        if len(pairs) > 1:
-            self.inode_link_counts[scanner.inode_key(st)] = len(pairs)
         if len(pairs) < st.st_nlink:
             # Links left outside: after the copy they no longer share data (LINK-04)
             self._outside_groups.add(source_file)
         copier = copy_regular_hashing if self.verify else copy_regular
-        return self._transfer(pairs, st, copier)
+        self._transfer(pairs, st, copier)
 
-    def _transfer(self, pairs, st, materialise):
+    def _transfer(self, pairs, st, materialise) -> None:
         """Materialise, commit to every destination, queue sources for deletion"""
         replaceable = self._preflight(pairs, st)
         if replaceable is None:
-            return False
+            return
         if self.dry_run:
             self._plan_in_dry_run(pairs, replaceable)
             self._print_planned(pairs)
             self.report.record_moved(len(pairs), self._data_size(st), len(pairs) > 1)
             self._record_outside_links(pairs)
-            return True
+            return
 
         committed = []
         try:
@@ -391,10 +356,12 @@ class CrossFilesystemMover:
             )
         except DestinationConflict as conflict:
             self._rollback(committed)
-            return self._skip(conflict)
+            self._skip(conflict)
+            return
         except Exception as e:
             self._rollback(committed)
-            return self._fail(pairs[0][0], f"Copy failed, source kept: {e}")
+            self._fail(pairs[0][0], f"Copy failed, source kept: {e}")
+            return
 
         self.report.backups_created += sum(1 for c in committed if c.backup)
         for entry in committed:
@@ -402,7 +369,6 @@ class CrossFilesystemMover:
             if entry.backup is not None:
                 self.ledger.record(entry.backup)
         self._queue_removal(pairs, st, committed, digest)
-        return True
 
     def _materialise_and_commit(self, pairs, st, materialise, committed, replaceable):
         """One copy per destination filesystem; links within each filesystem.
@@ -424,21 +390,26 @@ class CrossFilesystemMover:
             )
         for dests in by_device.values():
             temp = temp_path_in(dests[0].parent)
-            self._track_temp_file(temp)
+            self.temp_files.add(temp)
             try:
                 digest = materialise(source, temp, st) or digest
                 for index, dest in enumerate(dests):
-                    allowed = dest in replaceable
-                    suffix = self.policy.backup_suffix if allowed else None
                     last = index == len(dests) - 1  # rename it; link the others
                     committed.append(
                         commit(
-                            temp, dest, allowed, suffix, taken=self.ledger, move=last
+                            temp,
+                            dest,
+                            dest in replaceable,
+                            self.policy.backup_suffix,
+                            taken=self.ledger,
+                            move=last,
                         )
                     )
             finally:
                 if remove_quietly(temp):  # else retried by _cleanup_temp_files
-                    self._untrack_temp_file(temp)
+                    # pragma: no mutate start (only spares a second unlink at cleanup)
+                    self.temp_files.discard(temp)
+                    # pragma: no mutate end
         return digest
 
     def _plan_in_dry_run(self, pairs, replaceable):
@@ -564,7 +535,7 @@ class CrossFilesystemMover:
             except FileNotFoundError:
                 continue
             if dest in self.ledger:
-                conflicts.append(DestinationConflict(dest, CREATED_IN_THIS_RUN, False))
+                conflicts.append(DestinationConflict(dest, CREATED_IN_THIS_RUN))
                 continue
             existing.append((dest, dest_st))
         for conflict in conflicts:
@@ -664,8 +635,7 @@ class CrossFilesystemMover:
         """Move a single non-directory source"""
         try:
             self.move_entry(self.source_path, self.dest_path)
-            if not self.dry_run:
-                self._flush_pending()
+            self._flush_pending()
         finally:
             self._cleanup_temp_files()
             # Flushed (and possibly rolled back) first: a read-only directory
@@ -681,11 +651,11 @@ class CrossFilesystemMover:
     def move_directory(self):
         """Move directory structure with hardlink preservation and progress"""
         logger.info(f"Moving directory: {self.source_path} → {self.dest_path}")
-        total_files = (
-            self._get_total_file_count() if self.show_progress and not self.quiet else 0
+        progress = ProgressReporter(
+            self.source_scan.entries,
+            quiet=self.quiet,
+            show_progress=self.show_progress and not self.verbose_mode,  # OUT-02
         )
-        show_progress_actual = self.show_progress and not self.verbose_mode
-        progress = ProgressReporter(total_files, self.quiet, show_progress_actual)
 
         try:
             self._walk_and_move(progress)
@@ -747,7 +717,7 @@ class CrossFilesystemMover:
                 return True
             return self._skip(
                 DestinationConflict(
-                    dest_dir, "Cannot replace a non-directory with a directory", False
+                    dest_dir, "Cannot replace a non-directory with a directory"
                 )
             )
 
@@ -794,7 +764,9 @@ class CrossFilesystemMover:
 
     def _remove_empty_dirs(self):
         """Remove emptied source directories whose destination exists"""
+        # pragma: no mutate start (topdown=None is false as well)
         for root, _dirs, _files in os.walk(self.source_path, topdown=False):
+            # pragma: no mutate end
             root_path = Path(root)
             if root_path not in self._dirs_ok:
                 continue
@@ -804,7 +776,3 @@ class CrossFilesystemMover:
                     self._print_action(f"✓ Removed empty directory: {root_path}")
             except OSError as e:
                 logger.debug(f"Directory cleanup issue: {e}")
-
-    def _get_total_file_count(self):
-        """Non-directory entries, counted during the initial source scan"""
-        return self.source_scan.entries

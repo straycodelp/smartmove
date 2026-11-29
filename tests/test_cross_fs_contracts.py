@@ -575,3 +575,294 @@ def test_verbose_transcript_of_a_dry_run(cross_fs, capsys):
     assert f"Would remove: {src / 'b'}" in lines
     assert f"Would skip: {dst / 'sub' / 'c'}" in lines
     assert not any(line.startswith(("✓", "Skipped")) for line in lines)
+
+
+# --- construction, races, the run's names, dry-run view ---------------------
+
+
+def test_an_unknown_outside_links_mode_is_refused(tree):
+    src, dst = tree
+    with pytest.raises(ValueError) as exc:
+        _mover(src, dst, outside_links="copy")
+    assert str(exc.value) == "Invalid outside_links mode: 'copy'"
+
+
+@pytest.mark.spec("SAFE-01", "SAFE-05", "LINK-02")
+def test_a_name_taken_during_the_commit_rolls_the_group_back(cross_fs, monkeypatch):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"a": "A"})
+    os.link(src / "a", src / "b")
+    real_commit = fs_module.commit
+    finals = []
+
+    def taken_on_second(temp, final, *args, **kwargs):
+        finals.append(final)
+        if len(finals) == 2:
+            raise fs_module.DestinationConflict(final, "Destination exists", True)
+        return real_commit(temp, final, *args, **kwargs)
+
+    monkeypatch.setattr(fs_module, "commit", taken_on_second)
+    mover = _mover(src, dst)
+    mover.move_directory()
+
+    assert mover.report.skipped == [(finals[1], "Destination exists")]
+    assert not finals[0].exists()  # the first name was rolled back
+    assert (src / "a").exists() and (src / "b").exists()
+
+
+@pytest.mark.spec("CONFL-05", "CONFL-09")
+def test_a_backup_never_takes_a_name_of_this_run(cross_fs):
+    src_base, dst_base = cross_fs
+    (src_base / "f").write_text("new")
+    (dst_base / "f").write_text("old")
+    ledger = RunLedger(dry_run=False)
+    ledger.record(dst_base / "f~")  # planned by this run, not on disk yet
+
+    mover = _mover(
+        src_base / "f",
+        dst_base / "f",
+        ledger=ledger,
+        policy=ConflictPolicy(backup=True),
+    )
+    mover.move_file()
+
+    assert (dst_base / "f.~1~").read_text() == "old"
+    assert not (dst_base / "f~").exists()
+    assert (dst_base / "f").read_text() == "new"
+
+
+@pytest.mark.spec("DRY-02", "CONFL-01")
+def test_a_dry_run_sees_planned_files_as_parents(cross_fs):
+    src_base, dst_base = cross_fs
+    (src_base / "x").write_text("a file planned at dst/x")
+    (src_base / "y").write_text("y")
+    ledger = RunLedger(dry_run=True)
+    ledger.record(dst_base / "x", source=src_base / "x")
+
+    mover = _mover(src_base / "y", dst_base / "x" / "y", dry_run=True, ledger=ledger)
+    mover.move_file()
+
+    assert mover.report.skipped == [
+        (dst_base / "x", "Destination parent is not a directory")
+    ]
+
+
+@pytest.mark.spec("ENTRY-01")
+def test_a_source_that_vanished_before_its_move_is_reported(tree, monkeypatch):
+    src, dst = tree
+    mover = _mover(src / "a", dst.parent / "a")
+    real_lstat = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if str(path) == str(src / "a"):
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(fs_module.os, "lstat", lstat)
+    mover.move_file()
+
+    assert _failed(mover) == [
+        (src / "a", "Cannot read source: [Errno 2] No such file or directory")
+    ]
+
+
+@pytest.mark.spec("LINK-02")
+def test_a_group_whose_destinations_cannot_be_mapped_fails_once(cross_fs, monkeypatch):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a": "A"})
+    os.link(src / "a", src / "b")
+    mover = _mover(src, dst_base / "tree")
+
+    def unmappable(path):
+        raise ValueError("outside every known root")
+
+    monkeypatch.setattr(mover, "map_hardlink_destination", unmappable)
+    mover.move_directory()
+
+    ((path, reason),) = _failed(mover)
+    assert path in (src / "a", src / "b")
+    assert reason == "Cannot map hardlink destination: outside every known root"
+    assert (src / "a").exists() and (src / "b").exists()
+
+
+@pytest.mark.spec("LINK-04")
+def test_a_link_moved_away_after_the_scan_stays_an_outside_link(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a": "A"})
+    os.link(src / "a", src / "b")
+    mover = _mover(src, dst_base / "tree")
+    (src_base / "elsewhere").mkdir()
+    os.rename(src / "b", src_base / "elsewhere" / "b")  # still a link, not in src
+
+    mover.move_directory()
+
+    assert _failed(mover) == []
+    assert sorted(p.name for p in (dst_base / "tree").iterdir()) == ["a"]
+    assert mover.report.outside_links == [src / "a"]
+
+
+# --- hardlinks in other sources and outside links (LINK-05, LINK-06) --------
+
+
+@pytest.mark.spec("LINK-06")
+def test_only_the_other_sources_are_scanned_for_links(cross_fs, monkeypatch):
+    src_base, dst_base = cross_fs
+    a, b = src_base / "A", src_base / "B"
+    _tree(a, {"f": "x"})
+    b.mkdir()
+    os.link(a / "f", b / "g")
+    ledger = RunLedger(dry_run=True)
+    ledger.plan_move(a, dst_base / "A")
+    ledger.plan_move(b, dst_base / "B")
+    mover = _mover(a, dst_base / "A", dry_run=True, ledger=ledger)
+    scanned = []
+    real_scan = fs_module.scanner.scan_source
+
+    def spy(path):
+        scanned.append(path)
+        return real_scan(path)
+
+    monkeypatch.setattr(fs_module.scanner, "scan_source", spy)
+
+    assert mover.find_hardlinks(a / "f") == [a / "f", b / "g"]
+    assert scanned == [b]
+
+
+@pytest.mark.spec("LINK-06")
+def test_a_complete_group_scans_no_other_source(cross_fs, monkeypatch):
+    src_base, dst_base = cross_fs
+    a = src_base / "A"
+    _tree(a, {"f": "x"})
+    os.link(a / "f", a / "g")
+    ledger = RunLedger(dry_run=True)
+    ledger.plan_move(a, dst_base / "A")
+    ledger.plan_move(src_base / "B", dst_base / "B")
+    mover = _mover(a, dst_base / "A", dry_run=True, ledger=ledger)
+
+    def needless(*args):
+        pytest.fail("the group is complete: no other source needs a scan")
+
+    monkeypatch.setattr(ledger, "links_in_other_sources", needless)
+
+    assert sorted(mover.find_hardlinks(a / "f")) == [a / "f", a / "g"]
+
+
+@pytest.mark.spec("LINK-05")
+def test_move_mode_finds_links_outside_the_source(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a": "A"})
+    (src_base / "outside").mkdir()
+    os.link(src / "a", src_base / "outside" / "a2")
+    mover = _mover(src, dst_base / "tree", dry_run=True, outside_links="move")
+
+    assert mover.find_hardlinks(src / "a") == [src / "a", src_base / "outside" / "a2"]
+
+
+# --- what the user sees (OUT-02) ---------------------------------------------
+
+
+@pytest.mark.spec("OUT-02")
+def test_quiet_prints_nothing_even_with_a_progress_bar(cross_fs, capsys):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {f"f{i}": "x" for i in range(12)})
+    mover = _mover(src, dst_base / "tree", quiet=True, show_progress=True)
+    capsys.readouterr()
+    assert mover.move_directory()
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.spec("OUT-02")
+def test_verbose_replaces_the_progress_bar_with_one_line_per_action(
+    cross_fs, capsys, caplog
+):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {f"f{i}": "x" for i in range(12)})
+    caplog.set_level(logging.INFO)
+    mover = _mover(src, dst_base / "tree", quiet=False, show_progress=True)
+    capsys.readouterr()
+    assert mover.move_directory()
+
+    lines = _transcript(capsys, mover)  # every line is a timestamped action
+    assert len([line for line in lines if line.startswith("✓ Created: ")]) == 12
+
+
+@pytest.mark.spec("CONFL-03", "OUT-01")
+def test_warnings_and_errors_name_the_path_and_the_reason(cross_fs, caplog):
+    src_base, dst_base = cross_fs
+    (src_base / "f").write_text("new")
+    (dst_base / "f").write_text("old")
+    path = src_base / "sock"
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(path))
+    try:
+        with caplog.at_level(logging.WARNING):
+            _mover(src_base / "f", dst_base / "f").move_file()
+            _mover(path, dst_base / "sock").move_file()
+    finally:
+        server.close()
+
+    assert caplog.messages == [
+        f"Destination exists, skipped: {dst_base / 'f'} (use --force to overwrite)",
+        f"Unsupported file type (socket), left in place: {path}",
+    ]
+
+
+@pytest.mark.spec("CONFL-01")
+def test_a_structural_conflict_does_not_suggest_force(tree, caplog):
+    src, dst = tree
+    dst.mkdir(parents=True)
+    (dst / "sub").write_text("a file")
+    with caplog.at_level(logging.WARNING):
+        _mover(src, dst).move_directory()
+    assert caplog.messages == [
+        f"Cannot replace a non-directory with a directory, skipped: {dst / 'sub'}"
+    ]
+
+
+@pytest.mark.spec("CONFL-06", "OUT-02")
+def test_verbose_transcript_of_an_up_to_date_file(cross_fs, capsys):
+    src_base, dst_base = cross_fs
+    (src_base / "f").write_text("older source")
+    os.utime(src_base / "f", (1_000_000_000, 1_000_000_000))
+    (dst_base / "f").write_text("newer destination")
+    mover = _mover(
+        src_base / "f", dst_base / "f", quiet=False, policy=ConflictPolicy(update=True)
+    )
+    capsys.readouterr()
+    mover.move_file()
+    assert _transcript(capsys, mover) == [
+        f"Up to date, left in place: {dst_base / 'f'}"
+    ]
+
+
+@pytest.mark.spec("OUT-02", "DRY-01")
+def test_verbose_dry_run_names_the_directories_it_would_create(cross_fs, capsys):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"sub/f": "x"})
+    mover = _mover(src, dst, quiet=False, dry_run=True)
+    capsys.readouterr()
+    mover.move_directory()
+    lines = _transcript(capsys, mover)
+    assert lines[:2] == [
+        f"Would create directory: {dst}",
+        f"Would create directory: {dst / 'sub'}",
+    ]
+    assert not dst.exists()
+
+
+@pytest.mark.spec("OUT-02")
+def test_verbose_real_run_reports_skips_as_skipped(cross_fs, capsys):
+    src_base, dst_base = cross_fs
+    (src_base / "f").write_text("new")
+    (dst_base / "f").write_text("old")
+    mover = _mover(src_base / "f", dst_base / "f", quiet=False)
+    capsys.readouterr()
+    mover.move_file()
+    assert _transcript(capsys, mover) == [f"Skipped: {dst_base / 'f'}"]

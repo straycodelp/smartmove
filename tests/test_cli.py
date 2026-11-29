@@ -18,7 +18,6 @@ from cli_runner import run_cli
 from smartmove import cli
 from smartmove.core import CrossFilesystemMover
 from smartmove.core.report import MoveReport
-from smartmove.utils import DirectoryManager
 
 
 class TestSmartMoveCLI(unittest.TestCase):
@@ -462,7 +461,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.dest_file,
                     dry_run=False,
                     quiet=True,
-                    dir_manager=DirectoryManager(dry_run=False),
                 )
 
             self.assertIn("Cannot read source", str(context.exception))
@@ -485,7 +483,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.dest_file,
                     dry_run=False,
                     quiet=True,
-                    dir_manager=DirectoryManager(dry_run=False),
                 )
 
             self.assertIn("Cannot write to destination", str(context.exception))
@@ -500,7 +497,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.dest_file,
                     dry_run=False,
                     quiet=True,
-                    dir_manager=DirectoryManager(dry_run=False),
                 )
 
             self.assertIn("Cannot check destination space", str(context.exception))

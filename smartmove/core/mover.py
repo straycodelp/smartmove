@@ -158,10 +158,9 @@ class FileMover:
         cross_mover = CrossFilesystemMover(
             self.source_path,
             self.dest_path,
-            self.dry_run,
-            self.quiet,
-            self.dir_manager,
-            self.show_progress,
+            dry_run=self.dry_run,
+            quiet=self.quiet,
+            show_progress=self.show_progress,
             outside_links=self.outside_links,
             policy=self.policy,
             report=self.report,

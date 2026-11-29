@@ -35,7 +35,7 @@ class IntegrityError(RuntimeError):
 class DestinationConflict(Exception):
     """Destination exists and must not be replaced"""
 
-    def __init__(self, path: Path, reason: str, forceable: bool):
+    def __init__(self, path: Path, reason: str, forceable: bool = False):
         super().__init__(f"{reason}: {path}")
         self.path = path
         self.reason = reason
@@ -58,7 +58,7 @@ def check_destination(dest: Path, force: bool, view=os) -> None:
     except FileNotFoundError:
         return
     if stat.S_ISDIR(st.st_mode):
-        raise DestinationConflict(dest, "Cannot replace a directory", False)
+        raise DestinationConflict(dest, "Cannot replace a directory")
     if not force:
         raise DestinationConflict(dest, "Destination exists", True)
 
@@ -76,7 +76,7 @@ def _check_nearest_ancestor(ancestor: Path, view) -> None:
             if _lexists(view, ancestor) or ancestor.parent == ancestor:
                 break
             ancestor = ancestor.parent
-    raise DestinationConflict(ancestor, "Destination parent is not a directory", False)
+    raise DestinationConflict(ancestor, "Destination parent is not a directory")
 
 
 def _lexists(view, path) -> bool:
@@ -263,7 +263,7 @@ def planned_backup_name(dest: Path, suffix: str, view, taken) -> Path:
     for candidate in backup_names(dest, suffix):
         if candidate not in taken and not _lexists(view, candidate):
             return candidate
-    raise DestinationConflict(dest, "No free backup name", False)
+    raise DestinationConflict(dest, "No free backup name")
 
 
 def take_backup(dest: Path, suffix: str, taken=None) -> Path:
@@ -289,7 +289,7 @@ def take_backup(dest: Path, suffix: str, taken=None) -> Path:
             return candidate
         os.unlink(dest)
         return candidate
-    raise DestinationConflict(dest, "No free backup name", False)
+    raise DestinationConflict(dest, "No free backup name")
 
 
 def _hardlink(source: Path, dest: Path) -> None:
