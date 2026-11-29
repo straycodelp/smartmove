@@ -80,13 +80,24 @@ class Outcome:
     up_to_date: int
     backups: int
     hardlink_groups: int
+    outside_links: int = 0
 
 
 class Oracle:
-    def __init__(self, src: dict, dst: dict, source: str, opts: Options, same_fs: bool):
+    def __init__(
+        self,
+        src: dict,
+        dst: dict,
+        source: str,
+        opts: Options,
+        same_fs: bool,
+        target: str | None = None,
+    ):
         self.src0, self.dst0 = dict(src), dict(dst)
         self.S, self.D = dict(src), dict(dst)
         self.source, self.opts, self.same_fs = source, opts, same_fs
+        self.target = target or source  # where the source ends up, in dst
+        self.outside_links = 0
         self.created = set()  # destination paths created by this run
         self.handled = set()  # source paths already decided (hardlink groups)
         self.entries_moved = self.skipped = self.up_to_date = 0
@@ -111,6 +122,7 @@ class Oracle:
                 self.up_to_date,
                 self.backups,
                 self.hardlink_groups,
+                self.outside_links,
             )
         return Outcome(
             self.S,
@@ -121,9 +133,17 @@ class Oracle:
             self.up_to_date,
             self.backups,
             self.hardlink_groups,
+            self.outside_links,
         )
 
     # -- helpers ---------------------------------------------------------------
+
+    def _d(self, path: str) -> str:
+        """Destination of a source path"""
+        return self.target + path[len(self.source) :]
+
+    def _inside(self, path: str) -> bool:
+        return path == self.source or path.startswith(self.source + "/")
 
     def _created(self, path: str) -> bool:
         return path in self.created or any(a in self.created for a in ancestors(path))
@@ -137,21 +157,22 @@ class Oracle:
     # -- directories -----------------------------------------------------------
 
     def _directory(self, sdir: str) -> None:
-        dnode = self.D.get(sdir)
+        ddir = self._d(sdir)
+        dnode = self.D.get(ddir)
         if dnode is not None and not isinstance(dnode, Dir):
             self.skipped += 1  # never replace a non-directory with a directory
             return
         if dnode is None and self.same_fs:
             for path in subtree(self.S, sdir):  # one rename, inodes unchanged
-                self.D[path] = self.S.pop(path)
-            self.created.add(sdir)
+                self.D[self._d(path)] = self.S.pop(path)
+            self.created.add(ddir)
             self.entries_moved += 1
             return
         if dnode is None:
-            self.D[sdir] = Dir(self.S[sdir].mode, self.S[sdir].mtime)
-            self.created.add(sdir)
-        elif sdir in self.dst0:
-            self.D[sdir] = replace(dnode, mtime=None)  # merged: content changes
+            self.D[ddir] = Dir(self.S[sdir].mode, self.S[sdir].mtime)
+            self.created.add(ddir)
+        elif ddir in self.dst0:
+            self.D[ddir] = replace(dnode, mtime=None)  # merged: content changes
         for child in children(self.S, sdir):
             if child not in self.S:
                 continue  # moved earlier as a member of a hardlink group
@@ -170,7 +191,7 @@ class Oracle:
         return sorted(
             p
             for p, n in self.S.items()
-            if isinstance(n, File) and n.group == node.group
+            if isinstance(n, File) and n.group == node.group and self._inside(p)
         )
 
     def _entry(self, path: str) -> None:
@@ -179,7 +200,8 @@ class Oracle:
         members = self._members(path)
         self.handled.update(members)
         conflicts, existing = 0, []
-        for dest in members:
+        dests = [self._d(m) for m in members]
+        for dest in dests:
             if any(
                 a in self.D and not isinstance(self.D[a], Dir) for a in ancestors(dest)
             ):
@@ -203,13 +225,20 @@ class Oracle:
                 self.D[backup] = self.D[dest]
                 self.created.add(backup)
                 self.backups += 1
-        for member in members:
+        node = self.S[path]
+        if not self.same_fs and isinstance(node, File) and node.group:
+            links = sum(
+                isinstance(n, File) and n.group == node.group
+                for n in self.src0.values()
+            )
+            self.outside_links += links > len(members)  # LINK-04, copies only
+        for member, dest in zip(members, dests):
             self._ensure_parents(member)
             node = self.S.pop(member)
             if not self.same_fs and isinstance(node, File) and node.group:
                 node = replace(node, group="copy:" + node.group)  # a new inode
-            self.D[member] = node
-            self.created.add(member)
+            self.D[dest] = node
+            self.created.add(dest)
         self.entries_moved += len(members)
         if not self.same_fs and len(members) > 1:
             self.hardlink_groups += 1
@@ -243,6 +272,9 @@ class Oracle:
         """A link whose directory is not walked yet gets it created early,
         with the source directory's metadata"""
         for directory in ancestors(member):
-            if directory not in self.D:
-                self.D[directory] = Dir(self.S[directory].mode, self.S[directory].mtime)
-                self.created.add(directory)
+            if not self._inside(directory) or self._d(directory) in self.D:
+                continue
+            self.D[self._d(directory)] = Dir(
+                self.S[directory].mode, self.S[directory].mtime
+            )
+            self.created.add(self._d(directory))

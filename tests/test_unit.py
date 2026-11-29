@@ -292,8 +292,10 @@ class TestCrossFilesystemMover(unittest.TestCase):
                 self._preset_index(mover, test_file, link_file)
                 real_link = os.link
 
+                # Only the first name of a group is linked; the last one is
+                # renamed (renameat2), so the failure is injected on the link
                 def failing_link(src, dst, *args, _error=error, **kwargs):
-                    if Path(dst).name == "link.txt":
+                    if Path(dst).name == "test.txt":
                         raise OSError(_error, os.strerror(_error))
                     return real_link(src, dst, *args, **kwargs)
 
@@ -304,6 +306,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
 
                 self.assertFalse(success)
                 self.assertFalse((self.dest_dir / "test.txt").exists())
+                self.assertFalse((self.dest_dir / "link.txt").exists())
                 self._assert_group_untouched(test_file, link_file)
                 self.assertTrue(mover.report.failed)
 

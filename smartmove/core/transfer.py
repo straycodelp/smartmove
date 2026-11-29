@@ -292,22 +292,73 @@ def take_backup(dest: Path, suffix: str, taken=None) -> Path:
     raise DestinationConflict(dest, "No free backup name", False)
 
 
+RENAME_NOREPLACE = 1
+AT_FDCWD = -100
+_NOREPLACE_UNSUPPORTED = (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP)
+
+
+def rename_noreplace(source: Path, dest: Path) -> None:
+    """rename(2) that fails with FileExistsError if dest exists, atomically.
+
+    Uses renameat2(RENAME_NOREPLACE), which also works on filesystems without
+    hardlinks (FAT); falls back to link(2) + unlink(2) where renameat2 or the
+    flag is not supported.
+    """
+    renameat2 = getattr(_LIBC, "renameat2", None)
+    if renameat2 is not None:
+        result = renameat2(
+            AT_FDCWD, os.fsencode(source), AT_FDCWD, os.fsencode(dest), RENAME_NOREPLACE
+        )
+        if result == 0:
+            return
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), str(dest))
+        if err not in _NOREPLACE_UNSUPPORTED:
+            raise OSError(err, os.strerror(err), str(dest))
+    if os.path.isdir(source) and not os.path.islink(source):
+        if os.path.lexists(dest):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
+        os.rename(source, dest)  # rename(2) refuses to replace a non-empty dir
+        return
+    try:
+        os.link(source, dest, follow_symlinks=False)
+    except PermissionError:
+        # fs.protected_hardlinks, or no hardlinks: check, then plain rename
+        if os.path.lexists(dest):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
+        os.rename(source, dest)
+        return
+    os.unlink(source)
+
+
+def _place(temp: Path, final: Path, move: bool) -> None:
+    """Give temp the name final without replacing anything (SAFE-01): move it
+    (the last name of a group) or link it (other names of a hardlink group)"""
+    if move:
+        rename_noreplace(temp, final)
+    else:
+        os.link(temp, final, follow_symlinks=False)
+
+
 def commit(
     temp: Path,
     final: Path,
     force: bool,
     backup_suffix: Optional[str] = None,
     taken=None,
+    move: bool = False,
 ) -> Committed:
     """Give the temp entry its final name.
 
-    Without force this uses link(2), which fails atomically if final exists,
-    so an entry appearing concurrently is never clobbered. With a backup
-    suffix the existing entry is renamed aside first and restored if the
-    new link cannot be created.
+    The name is claimed atomically (renameat2 NOREPLACE or link(2)), so an
+    entry appearing concurrently is never clobbered. With move=True temp is
+    renamed (it is the last name of its group), otherwise linked. With a
+    backup suffix the existing entry is moved aside first and restored if the
+    new name cannot be created.
     """
     try:
-        os.link(temp, final, follow_symlinks=False)
+        _place(temp, final, move)
         return Committed(final)
     except FileExistsError:
         if not force:
@@ -316,12 +367,15 @@ def commit(
     if backup_suffix:
         backup = take_backup(final, backup_suffix, taken)
         try:
-            os.link(temp, final, follow_symlinks=False)
+            _place(temp, final, move)
         except BaseException:
             if not os.path.lexists(final):
                 os.replace(backup, final)
             raise
         return Committed(final, replaced=True, backup=backup)
+    if move:
+        os.replace(temp, final)
+        return Committed(final, replaced=True)
     staged = temp_path_in(final.parent)
     os.link(temp, staged, follow_symlinks=False)
     try:
@@ -382,24 +436,9 @@ def rename_replacing(
 def rename_no_clobber(source: Path, dest: Path, is_dir: bool) -> None:
     """Move within one filesystem without replacing an existing destination.
 
-    Raises FileExistsError if dest exists. For non-directories link(2) +
-    unlink(2) makes the check atomic; rename(2) of a directory refuses to
-    replace a non-empty one.
+    Raises FileExistsError if dest exists (see rename_noreplace).
     """
-    if is_dir:
-        if os.path.lexists(dest):
-            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
-        os.rename(source, dest)
-        return
-    try:
-        os.link(source, dest, follow_symlinks=False)
-    except PermissionError:
-        # fs.protected_hardlinks may forbid linking files owned by someone else
-        if os.path.lexists(dest):
-            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
-        os.rename(source, dest)
-        return
-    os.unlink(source)
+    rename_noreplace(source, dest)
 
 
 def remove_quietly(path: Path) -> bool:

@@ -95,8 +95,23 @@ SYMLINK_DESTINATIONS = {
     "older-file": {"lnk": File("old", mtime=T_OLD)},
 }
 
+# A tree whose hardlink group also has a link outside the source (LINK-04)
+OUTSIDE_LINK_SOURCE = {
+    "tree": Dir(),
+    "tree/sub": Dir(mode=0o750),
+    "tree/o1": File("o", group="o"),
+    "tree/sub/o2": File("o", group="o"),
+    "outside": File("o", group="o"),
+    "tree/plain": File("p"),
+}
+OUTSIDE_LINK_DESTINATIONS = {
+    "absent": {},
+    "empty-dir": {"tree": Dir(mode=0o700)},
+}
+
 SOURCES = {
     "dir": ("tree", DIRECTORY_SOURCE, DIRECTORY_DESTINATIONS),
+    "outside-link": ("tree", OUTSIDE_LINK_SOURCE, OUTSIDE_LINK_DESTINATIONS),
     "file": ("f.txt", FILE_SOURCE, FILE_DESTINATIONS),
     "symlink": ("lnk", SYMLINK_SOURCE, SYMLINK_DESTINATIONS),
 }
@@ -125,6 +140,15 @@ SOURCE_RULES = {
     "dir": ("ENTRY-01", "ENTRY-02", "ENTRY-06", "OPER-05"),
     "file": ("ENTRY-01",),
     "symlink": ("ENTRY-01", "OPER-05"),
+    "outside-link": ("LINK-04", "LINK-02", "LINK-03"),
+}
+
+# How the command is written. "into-dir": smv SRC DSTDIR; "T": smv -T SRC
+# DSTDIR/NAME; "p": smv -p SRC DSTDIR/new/deep/ (parents created).
+FORM_RULES = {"into-dir": (), "T": ("OPER-03",), "p": ("OPER-04",)}
+FORM_CASES = {  # extra forms only for these destination states and options
+    "T": (("absent", "empty-dir", "older-file"), (0, 1, 2)),
+    "p": (("absent",), (0, 1)),
 }
 DESTINATION_RULES = {
     "empty-dir": ("CONFL-02",),
@@ -155,31 +179,58 @@ def _option_rules(opts, topology):
     return rules
 
 
-def _cases():
+def _combinations():
     for topology, (kind, (name, tree, destinations)) in itertools.product(
         ("same-fs", "cross-fs"), SOURCES.items()
     ):
-        for dest_name, opts, dry in itertools.product(
-            destinations, OPTION_SETS, (False, True)
+        for dest_name, (index, opts), dry in itertools.product(
+            destinations, enumerate(OPTION_SETS), (False, True)
         ):
-            opts = Options(**{**opts.__dict__, "dry_run": dry})
-            case_id = f"{topology}-{kind}-{dest_name}-{opts.label}"
-            rules = {
-                *ALWAYS_RULES,
-                *TOPOLOGY_RULES[topology],
-                *SOURCE_RULES[kind],
-                *DESTINATION_RULES.get(dest_name, ()),
-                *_option_rules(opts, topology),
-            }
-            yield pytest.param(
-                topology,
-                name,
-                tree,
-                destinations[dest_name],
-                opts,
-                id=case_id,
-                marks=pytest.mark.spec(*sorted(rules)),
-            )
+            yield topology, kind, name, tree, destinations, dest_name, index, opts, dry
+            if kind != "dir":
+                continue
+            for form, (dests, option_indexes) in FORM_CASES.items():
+                if dest_name in dests and index in option_indexes:
+                    yield (
+                        topology,
+                        kind,
+                        name,
+                        tree,
+                        destinations,
+                        dest_name,
+                        index,
+                        opts,
+                        dry,
+                        form,
+                    )
+
+
+def _cases():
+    for combo in _combinations():
+        topology, kind, name, tree, destinations, dest_name, _i, opts, dry = combo[:9]
+        form = combo[9] if len(combo) > 9 else "into-dir"
+        opts = Options(**{**opts.__dict__, "dry_run": dry})
+        case_id = f"{topology}-{kind}-{dest_name}-{opts.label}"
+        if form != "into-dir":
+            case_id += f"-form={form}"
+        rules = {
+            *ALWAYS_RULES,
+            *TOPOLOGY_RULES[topology],
+            *SOURCE_RULES[kind],
+            *DESTINATION_RULES.get(dest_name, ()),
+            *_option_rules(opts, topology),
+            *FORM_RULES[form],
+        }
+        yield pytest.param(
+            topology,
+            name,
+            tree,
+            destinations[dest_name],
+            opts,
+            form,
+            id=case_id,
+            marks=pytest.mark.spec(*sorted(rules)),
+        )
 
 
 @pytest.fixture
@@ -206,8 +257,10 @@ def _file_contents(tree_snapshot):
     return [entry[1] for entry in tree_snapshot.values() if entry[0] == "file"]
 
 
-@pytest.mark.parametrize("topology, source, src_tree, dst_tree, opts", list(_cases()))
-def test_scenario(topology, source, src_tree, dst_tree, opts, bases, monkeypatch):
+@pytest.mark.parametrize(
+    "topology, source, src_tree, dst_tree, opts, form", list(_cases())
+)
+def test_scenario(topology, source, src_tree, dst_tree, opts, form, bases, monkeypatch):
     src_base, dst_base = bases
     same_fs = topology == "same-fs"
     if same_fs:
@@ -220,11 +273,21 @@ def test_scenario(topology, source, src_tree, dst_tree, opts, bases, monkeypatch
     build(dst_base, dst_full)
     before_src, before_dst = snapshot(src_base), snapshot(dst_base)
 
-    argv = [*opts.argv, "-q", "--no-progress", str(src_base / source), str(dst_base)]
+    common = [*opts.argv, "-q", "--no-progress"]
+    target = None
+    if form == "T":
+        argv = [*common, "-T", str(src_base / source), str(dst_base / source)]
+    elif form == "p":
+        target = f"new/deep/{source}"
+        argv = [*common, "-p", str(src_base / source), str(dst_base / "new/deep") + "/"]
+        if not opts.dry_run:  # -p creates them with the default mode (OPER-04)
+            dst_full = {**dst_full, "new": Dir(None, None), "new/deep": Dir(None, None)}
+    else:
+        argv = [*common, str(src_base / source), str(dst_base)]
     report = run_smv(argv, opts.stdin, monkeypatch)
 
     after_src, after_dst = snapshot(src_base), snapshot(dst_base)
-    expected = Oracle(src_full, dst_full, source, opts, same_fs).run()
+    expected = Oracle(src_full, dst_full, source, opts, same_fs, target=target).run()
 
     # 1. complete trees
     problems = differences(
@@ -241,6 +304,7 @@ def test_scenario(topology, source, src_tree, dst_tree, opts, bases, monkeypatch
         "up_to_date": (expected.up_to_date, len(report.up_to_date)),
         "backups_created": (expected.backups, report.backups_created),
         "hardlink_groups": (expected.hardlink_groups, report.hardlink_groups),
+        "outside_links": (expected.outside_links, len(report.outside_links)),
         "failed": (0, len(report.failed)),
     }
     problems += [

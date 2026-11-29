@@ -383,7 +383,16 @@ class SyncSpy:
                 return -1
             return real_syncfs(fd)
 
+        real_rename_noreplace = transfer.rename_noreplace
+
+        def spy_rename_noreplace(src, dst):
+            # the last name of a group is committed by a no-clobber rename
+            result = real_rename_noreplace(src, dst)
+            self.events.append(("link", os.fspath(dst)))
+            return result
+
         monkeypatch.setattr(os, "link", spy_link)
+        monkeypatch.setattr(transfer, "rename_noreplace", spy_rename_noreplace)
         monkeypatch.setattr(os, "unlink", spy_unlink)
         monkeypatch.setattr(transfer, "_libc_syncfs", spy_syncfs)
 

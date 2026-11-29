@@ -441,11 +441,14 @@ class CrossFilesystemMover:
             self._track_temp_file(temp)
             try:
                 digest = materialise(source, temp, st) or digest
-                for dest in dests:
+                for index, dest in enumerate(dests):
                     allowed = dest in replaceable
                     suffix = self.policy.backup_suffix if allowed else None
+                    last = index == len(dests) - 1  # rename it; link the others
                     committed.append(
-                        commit(temp, dest, allowed, suffix, taken=self.ledger)
+                        commit(
+                            temp, dest, allowed, suffix, taken=self.ledger, move=last
+                        )
                     )
             finally:
                 if remove_quietly(temp):  # else retried by _cleanup_temp_files
