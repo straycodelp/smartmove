@@ -83,7 +83,17 @@ class LoopFilesystems:
         self._mounted = []  # mount points, in mount order
         self._loops = []
 
-    def mount(self, mount_point: Path, size_mb: int = 32) -> Path:
+    MKFS = {
+        "ext4": ["mkfs.ext4", "-F", "-q"],
+        "btrfs": ["mkfs.btrfs", "-f", "-q"],
+        "xfs": ["mkfs.xfs", "-f", "-q"],
+        "vfat": ["mkfs.vfat"],
+        "ntfs": ["mkfs.ntfs", "-F", "-Q", "-q"],
+    }
+    MIN_SIZE_MB = {"btrfs": 120, "xfs": 300}
+
+    def mount(self, mount_point: Path, size_mb: int = 32, fstype: str = "ext4") -> Path:
+        size_mb = max(size_mb, self.MIN_SIZE_MB.get(fstype, 0))
         image = self.workdir / f"{uuid.uuid4().hex}.img"
         with open(image, "wb") as f:
             f.truncate(size_mb * 1024 * 1024)
@@ -94,9 +104,10 @@ class LoopFilesystems:
             check=True,
         ).stdout.strip()
         self._loops.append(loop)
-        subprocess.run(["mkfs.ext4", "-F", "-q", loop], check=True, capture_output=True)
+        subprocess.run([*self.MKFS[fstype], loop], check=True, capture_output=True)
         mount_point.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["mount", loop, str(mount_point)], check=True)
+        mount = ["mount", "-t", "ntfs-3g"] if fstype == "ntfs" else ["mount"]
+        subprocess.run([*mount, loop, str(mount_point)], check=True)
         self._mounted.append(mount_point)
         return mount_point
 

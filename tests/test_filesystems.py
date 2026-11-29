@@ -1,0 +1,198 @@
+"""
+Real filesystems other than ext4 and tmpfs (root only, loop devices).
+
+- POSIX filesystems (ext4, btrfs, xfs) in mixed pairs: scenarios of the matrix
+  with the full oracle comparison (every entry, counters, exit status).
+- vfat and NTFS (ntfs-3g, FUSE) cannot hold symlinks, FIFOs or POSIX modes, so
+  the POSIX oracle does not apply: there the invariants are checked — no data
+  lost, nothing reported as moved that is still at the source, exit status 0
+  only if everything moved.
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+import shutil
+import uuid
+
+import pytest
+from conftest import LoopFilesystems
+from scenarios.model import (
+    Dir,
+    File,
+    build,
+    differences,
+    expected_snapshot,
+    snapshot,
+)
+from scenarios.oracle import Options, Oracle
+from scenarios.test_matrix import (
+    DIRECTORY_DESTINATIONS,
+    DIRECTORY_SOURCE,
+    SENTINEL,
+    run_smv,
+)
+
+pytestmark = pytest.mark.skipif(os.geteuid() != 0, reason="loop devices need root")
+
+POSIX_PAIRS = [("btrfs", "xfs"), ("xfs", "btrfs"), ("ext4", "btrfs"), ("btrfs", "ext4")]
+NON_POSIX_PAIRS = [
+    ("ext4", "vfat"),
+    ("ext4", "ntfs"),
+    ("vfat", "ext4"),
+    ("ntfs", "ext4"),
+]
+DESTINATIONS = [
+    "absent",
+    "older-file",
+    "hardlink-member",
+    "backup-name-is-file",
+    "dir-for-file",
+]
+OPTIONS = [Options(), Options(force=True), Options(backup=True), Options(update=True)]
+
+
+def _tools_available(*fstypes):
+    tools = {
+        "ext4": "mkfs.ext4",
+        "btrfs": "mkfs.btrfs",
+        "xfs": "mkfs.xfs",
+        "vfat": "mkfs.vfat",
+        "ntfs": "ntfs-3g",
+    }
+    return all(shutil.which(tools[f]) for f in fstypes)
+
+
+@pytest.fixture(scope="module")
+def mounts():
+    """One loop filesystem per type, shared by the module (cases use subdirs)"""
+    fs = LoopFilesystems()
+    mounted = {}
+
+    def get(fstype):
+        if fstype not in mounted:
+            if not _tools_available(fstype):
+                pytest.skip(f"tools for {fstype} not installed")
+            mounted[fstype] = fs.mount(fs.workdir / fstype, size_mb=64, fstype=fstype)
+        return mounted[fstype]
+
+    try:
+        yield get
+    finally:
+        fs.cleanup()
+
+
+def _bases(mounts, src_type, dst_type):
+    case = uuid.uuid4().hex[:8]
+    src, dst = mounts(src_type) / f"s-{case}", mounts(dst_type) / f"d-{case}"
+    src.mkdir()
+    dst.mkdir()
+    return src, dst
+
+
+@pytest.mark.spec("METHOD-02", "META-01", "META-02", "LINK-02", "CONFL-03", "SAFE-06")
+@pytest.mark.parametrize(
+    "dest_name, opts",
+    list(itertools.product(DESTINATIONS, OPTIONS)),
+    ids=lambda v: v if isinstance(v, str) else v.label,
+)
+@pytest.mark.parametrize("src_type, dst_type", POSIX_PAIRS, ids=lambda v: v)
+def test_posix_filesystems_match_the_oracle(
+    src_type, dst_type, dest_name, opts, mounts, monkeypatch
+):
+    src_base, dst_base = _bases(mounts, src_type, dst_type)
+    src_full = {**SENTINEL, **DIRECTORY_SOURCE}
+    dst_full = {**SENTINEL, **DIRECTORY_DESTINATIONS[dest_name]}
+    build(src_base, src_full)
+    build(dst_base, dst_full)
+
+    argv = [*opts.argv, "-q", "--no-progress", str(src_base / "tree"), str(dst_base)]
+    report = run_smv(argv, opts.stdin, monkeypatch)
+
+    expected = Oracle(src_full, dst_full, "tree", opts, same_fs=False).run()
+    problems = differences(
+        expected_snapshot(expected.src, expected.dst, False), snapshot(src_base)
+    )
+    problems += differences(
+        expected_snapshot(expected.dst, expected.src, False), snapshot(dst_base)
+    )
+    if report.exit_code != expected.exit_code:
+        problems.append(f"exit {report.exit_code}, expected {expected.exit_code}")
+    if len(report.skipped) != expected.skipped:
+        problems.append(f"skipped {len(report.skipped)}, expected {expected.skipped}")
+    assert not problems, "\n".join(problems)
+
+
+def _portable_tree(with_posix_entries: bool):
+    tree = {
+        "tree": Dir(),
+        "tree/a.txt": File("a"),
+        "tree/sub": Dir(),
+        "tree/sub/b.txt": File("b"),
+        "tree/empty": Dir(),
+        "tree/naïve résumé.txt": File("unicode"),
+    }
+    if with_posix_entries:  # only where the source filesystem can hold them
+        from scenarios.model import Fifo, Symlink
+
+        tree.update(
+            {
+                "tree/h1": File("h", group="h"),
+                "tree/sub/h2": File("h", group="h"),
+                "tree/link": Symlink("a.txt"),
+                "tree/pipe": Fifo(),
+            }
+        )
+    return tree
+
+
+def _contents(root):
+    found = []
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            path = os.path.join(dirpath, name)
+            if os.path.isfile(path) and not os.path.islink(path):
+                with open(path) as f:
+                    found.append(f.read())
+    return found
+
+
+@pytest.mark.spec("SAFE-06", "SAFE-07", "EXIT-03", "ENTRY-01", "ENTRY-07")
+@pytest.mark.parametrize("src_type, dst_type", NON_POSIX_PAIRS, ids=lambda v: v)
+def test_non_posix_filesystems_never_lose_data(src_type, dst_type, mounts, monkeypatch):
+    src_base, dst_base = _bases(mounts, src_type, dst_type)
+    tree = _portable_tree(with_posix_entries=src_type == "ext4")
+    build_tree = {
+        k: (Dir(mode=0o755, mtime=v.mtime) if isinstance(v, Dir) else v)
+        for k, v in tree.items()
+    }
+    if src_type in ("vfat", "ntfs"):  # no POSIX modes there: keep defaults
+        build_tree = {
+            k: (Dir() if isinstance(v, Dir) else File(v.content))
+            for k, v in build_tree.items()
+        }
+    build(src_base, build_tree)
+    before = _contents(src_base)
+
+    report = run_smv(
+        ["-q", "--no-progress", str(src_base / "tree"), str(dst_base)], "", monkeypatch
+    )
+
+    after = _contents(src_base) + _contents(dst_base)
+    for content in before:
+        assert content in after, f"data lost: {content!r}"
+    leftovers = [p for p in dst_base.rglob("*") if ".smartmove" in p.name]
+    assert leftovers == []
+    if report.exit_code == 0:
+        assert not (src_base / "tree").exists(), "exit 0 but the source is still there"
+    else:
+        assert report.failed or report.skipped, "non-zero exit without a reason"
+    # regular files must really be moved, whatever the destination can't hold
+    for rel, content in (
+        ("a.txt", "a"),
+        ("sub/b.txt", "b"),
+        ("naïve résumé.txt", "unicode"),
+    ):
+        assert (dst_base / "tree" / rel).read_text() == content, f"{rel} not moved"
+        assert not (src_base / "tree" / rel).exists(), f"{rel} still at the source"

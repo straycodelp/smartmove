@@ -106,6 +106,11 @@ Every option the command accepts, with the rules that define it.
   directory that still holds skipped, up-to-date or failed entries stays.
 - **ENTRY-06** Names are arbitrary bytes: spaces, tabs, newlines and non-UTF-8
   bytes are handled like any other name.
+- **ENTRY-07** What the destination filesystem cannot hold fails with the
+  reason and stays at the source (for example symlinks, FIFOs, devices and
+  hardlink groups on FAT); everything else, regular files in particular, is
+  moved. A name is always claimed without replacing anything (SAFE-01), also
+  on filesystems without hardlinks.
 
 ## 4. Metadata (META)
 
