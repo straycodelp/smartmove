@@ -688,7 +688,7 @@ class CrossFilesystemMover:
         progress = ProgressReporter(total_files, self.quiet, show_progress_actual)
 
         try:
-            files_processed = self._walk_and_move(progress)
+            self._walk_and_move(progress)
             if not self.dry_run:
                 self._flush_pending()
         finally:
@@ -701,12 +701,10 @@ class CrossFilesystemMover:
         if not self.dry_run:
             self._remove_empty_dirs()
 
-        self._log_directory_completion(files_processed)
         return self.report.ok
 
-    def _walk_and_move(self, progress: ProgressReporter) -> int:
+    def _walk_and_move(self, progress: ProgressReporter) -> None:
         """Walk source top-down, recreating directories and moving entries"""
-        files_processed = 0
         for root, dirs, files in os.walk(self.source_path, onerror=self._walk_error):
             root_path = Path(root)
             if not self._prepare_dest_dir(root_path):
@@ -725,10 +723,8 @@ class CrossFilesystemMover:
                 ):
                     continue
                 dest = dest_dir / name
-                if self.move_entry(source, dest):
-                    files_processed += 1
+                self.move_entry(source, dest)
                 progress.update()
-        return files_processed
 
     def _walk_error(self, error: OSError):
         """os.walk silently skips unreadable directories unless told otherwise"""
@@ -795,19 +791,6 @@ class CrossFilesystemMover:
                 self._fail(dest_dir, f"Could not apply directory metadata: {e}")
         if interruption is not None:
             raise interruption
-
-    def _log_directory_completion(self, files_processed: int) -> None:
-        hardlink_groups = sum(
-            1 for count in self.inode_link_counts.values() if count > 1
-        )
-        message = "Directory completed" if not self.dry_run else "Preview completed"
-        if hardlink_groups > 0:
-            logger.info(
-                f"{message}: {files_processed} files, "
-                f"{hardlink_groups} hardlink groups preserved"
-            )
-        else:
-            logger.info(f"{message}: {files_processed} files processed")
 
     def _remove_empty_dirs(self):
         """Remove emptied source directories whose destination exists"""

@@ -63,9 +63,10 @@ exclude_lines = [
 [tool.mutmut]
 source_paths = ["smartmove"]
 only_mutate = ["smartmove/*"]
-# Not part of the contract with the user: the progress bar, and debug logging
+# Not part of the contract with the user: the progress bar, and the wording of
+# debug and informational (-v) log messages. Warnings and errors are.
 do_not_mutate = ["smartmove/utils/progress.py"]
-do_not_mutate_patterns = ['logger\.debug\(']
+do_not_mutate_patterns = ['logger\.(debug|info)\(']
 also_copy = ["tests", "docs"]
 # Under mutmut, collecting tests/scenarios first fails to import smartmove;
 # any plain test module first avoids it.

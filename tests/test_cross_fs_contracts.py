@@ -272,9 +272,11 @@ def test_a_source_that_cannot_be_removed_does_not_stop_the_group(cross_fs, monke
     _tree(src, {"a": "A"})
     os.link(src / "a", src / "b")
     real_unlink = os.unlink
+    refused = []
 
     def unlink(path, *args, **kwargs):
-        if str(path) == str(src / "a"):
+        if not refused and os.path.dirname(path) == str(src):
+            refused.append(path)  # the first source of the group, whichever it is
             raise PermissionError(errno.EACCES, "Permission denied")
         return real_unlink(path, *args, **kwargs)
 
@@ -282,13 +284,12 @@ def test_a_source_that_cannot_be_removed_does_not_stop_the_group(cross_fs, monke
     mover = _mover(src, dst_base / "tree")
     mover.move_directory()
 
+    kept = refused[0]
+    other = src / ("b" if kept.name == "a" else "a")
     assert _failed(mover) == [
-        (
-            src / "a",
-            "Copied but source could not be removed: [Errno 13] Permission denied",
-        )
+        (kept, "Copied but source could not be removed: [Errno 13] Permission denied")
     ]
-    assert not (src / "b").exists() and (src / "a").exists()
+    assert kept.exists() and not other.exists()
     assert mover.report.entries_moved == 1
 
 
@@ -425,23 +426,27 @@ def test_every_conflict_of_a_group_is_reported(cross_fs):
 
 
 @pytest.mark.spec("CONFL-09")
-def test_an_entry_created_by_this_run_is_never_replaced(cross_fs, caplog):
+def test_entries_created_by_this_run_are_never_replaced(cross_fs, caplog):
     src_base, dst_base = cross_fs
-    (src_base / "f").write_text("new")
-    (dst_base / "f").write_text("moved earlier in this run")
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"a": "new"})
+    os.link(src / "a", src / "b")
+    _tree(dst, {"a": "moved earlier", "b": "moved earlier"})
     ledger = RunLedger(dry_run=False)
-    ledger.record(dst_base / "f")
+    ledger.record(dst / "a")
+    ledger.record(dst / "b")
 
-    mover = _mover(
-        src_base / "f", dst_base / "f", ledger=ledger, policy=ConflictPolicy(force=True)
-    )
+    mover = _mover(src, dst, ledger=ledger, policy=ConflictPolicy(force=True))
     with caplog.at_level(logging.WARNING):
-        mover.move_file()
+        mover.move_directory()
 
     reason = "Would overwrite an entry created earlier in this run"
-    assert mover.report.skipped == [(dst_base / "f", reason)]
-    assert caplog.messages == [f"{reason}, skipped: {dst_base / 'f'}"]  # not forceable
-    assert (dst_base / "f").read_text() == "moved earlier in this run"
+    assert sorted(mover.report.skipped) == [(dst / "a", reason), (dst / "b", reason)]
+    assert sorted(caplog.messages) == [  # not forceable: no --force hint
+        f"{reason}, skipped: {dst / 'a'}",
+        f"{reason}, skipped: {dst / 'b'}",
+    ]
+    assert (dst / "a").read_text() == (dst / "b").read_text() == "moved earlier"
 
 
 @pytest.mark.spec("CONFL-01")
