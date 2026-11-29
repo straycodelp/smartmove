@@ -3,10 +3,11 @@ Real filesystems other than ext4 and tmpfs (root only, loop devices).
 
 - POSIX filesystems (ext4, btrfs, xfs) in mixed pairs: scenarios of the matrix
   with the full oracle comparison (every entry, counters, exit status).
-- vfat and NTFS (ntfs-3g, FUSE) cannot hold symlinks, FIFOs or POSIX modes, so
-  the POSIX oracle does not apply: there the invariants are checked — no data
-  lost, nothing reported as moved that is still at the source, exit status 0
-  only if everything moved.
+- vfat and NTFS (ntfs-3g) cannot hold symlinks, FIFOs or POSIX modes, so the
+  POSIX oracle does not apply; checked instead: no data lost, nothing reported
+  as moved that is still at the source, exit status 0 only if everything moved.
+
+Missing mkfs tools skip the tests, or fail them with SMARTMOVE_REQUIRE_FILESYSTEMS=1.
 """
 
 from __future__ import annotations
@@ -73,7 +74,10 @@ def mounts():
     def get(fstype):
         if fstype not in mounted:
             if not _tools_available(fstype):
-                pytest.skip(f"tools for {fstype} not installed")
+                missing = f"tools for {fstype} not installed"
+                if os.environ.get("SMARTMOVE_REQUIRE_FILESYSTEMS"):
+                    pytest.fail(missing)  # CI: a skip would hide the gap
+                pytest.skip(missing)
             mounted[fstype] = fs.mount(fs.workdir / fstype, size_mb=64, fstype=fstype)
         return mounted[fstype]
 
