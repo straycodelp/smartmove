@@ -8,10 +8,9 @@ if anything fails after it was taken, it is put back.
 
 import json
 import os
-import subprocess
-import sys
 
 import pytest
+from cli_runner import run_cli
 
 from smartmove.core import FileMover
 from smartmove.core import filesystem as fs_module
@@ -21,16 +20,6 @@ OLD, NEW = 1_000_000_000, 2_000_000_000  # mtimes (s)
 
 def move(source, dest, **kwargs):
     return FileMover(source, dest, **{"show_progress": False, **kwargs}).move()
-
-
-def run_cli(*args, stdin=""):
-    return subprocess.run(
-        [sys.executable, "-m", "smartmove", *map(str, args)],
-        capture_output=True,
-        text=True,
-        input=stdin,
-        timeout=60,
-    )
 
 
 def _write(path, content, mtime):

@@ -6,10 +6,9 @@ by really overwriting a byte of the destination file before the flush.
 
 import json
 import os
-import subprocess
-import sys
 
 import pytest
+from cli_runner import run_cli
 
 from smartmove.core import FileMover
 from smartmove.core import filesystem as fs_module
@@ -122,20 +121,7 @@ def test_cli_verify_json(cross_fs):
     src = src_base / "tree"
     _tree(src)
 
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "smartmove",
-            str(src),
-            str(dst_base / "tree"),
-            "--verify",
-            "--json",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    result = run_cli(src, dst_base / "tree", "--verify", "--json")
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["verified_files"] == 2

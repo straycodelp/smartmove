@@ -13,11 +13,10 @@ import os
 import shutil
 import socket
 import stat
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from cli_runner import run_cli
 
 from smartmove.core import FileMover, transfer
 
@@ -26,15 +25,6 @@ PAST_MTIME_NS = 1_000_000_000 * 10**9  # 2001-09-09
 
 def move(source, dest, **kwargs):
     return FileMover(source, dest, **{"show_progress": False, **kwargs}).move()
-
-
-def run_cli(*args):
-    return subprocess.run(
-        [sys.executable, "-m", "smartmove", *map(str, args)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
 
 
 def leftovers(root: Path):

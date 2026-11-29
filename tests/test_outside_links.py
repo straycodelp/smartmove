@@ -8,22 +8,12 @@ destination filesystem, so it is tested on loop devices in test_e2e_safety.py.
 import json
 import logging
 import os
-import subprocess
-import sys
 
 import pytest
+from cli_runner import run_cli
 from fs_spies import FindSpy
 
 from smartmove.core import FileMover
-
-
-def run_cli(*args):
-    return subprocess.run(
-        [sys.executable, "-m", "smartmove", *map(str, args)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
 
 
 def _tree_with_outside_link(src_base):

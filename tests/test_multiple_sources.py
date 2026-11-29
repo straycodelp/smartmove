@@ -4,19 +4,9 @@ Several sources, -t/--target-directory and -T/--no-target-directory (real CLI).
 
 import json
 import os
-import subprocess
-import sys
 
 import pytest
-
-
-def run_cli(*args):
-    return subprocess.run(
-        [sys.executable, "-m", "smartmove", *map(str, args)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+from cli_runner import run_cli
 
 
 def _sources(base):

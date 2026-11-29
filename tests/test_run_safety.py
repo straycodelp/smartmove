@@ -8,22 +8,12 @@ still exists somewhere (at the source or at the destination).
 import os
 import shutil
 import stat
-import subprocess
-import sys
 
 import pytest
+from cli_runner import run_cli
 
 from smartmove.core import FileMover
 from smartmove.core import filesystem as fs_module
-
-
-def run_cli(*args):
-    return subprocess.run(
-        [sys.executable, "-m", "smartmove", *map(str, args)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
 
 
 def all_contents(*roots):

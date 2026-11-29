@@ -1,6 +1,4 @@
-"""
-End-of-run summary and machine-readable --json output (real CLI, real filesystems).
-"""
+"""End-of-run summary and --json output, on real filesystems."""
 
 import json
 import os
@@ -8,15 +6,7 @@ import subprocess
 import sys
 
 import pytest
-
-
-def run_cli(*args):
-    return subprocess.run(
-        [sys.executable, "-m", "smartmove", *map(str, args)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+from cli_runner import run_cli
 
 
 def _tree(src):
@@ -138,3 +128,21 @@ def test_quiet_prints_nothing_on_success(cross_fs):
 
     assert result.returncode == 0
     assert result.stdout == ""
+
+
+@pytest.mark.spec("OUT-04", "EXIT-01")
+def test_python_m_smartmove_runs_as_a_command(cross_fs):
+    """The other tests call the CLI in-process; this one runs the command"""
+    src_base, dst_base = cross_fs
+    (src_base / "f").write_text("x")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "smartmove", "--json", src_base / "f", dst_base / "f"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["entries_moved"] == 1
+    assert (dst_base / "f").read_text() == "x" and not (src_base / "f").exists()
