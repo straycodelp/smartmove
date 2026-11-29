@@ -318,18 +318,25 @@ def rename_noreplace(source: Path, dest: Path) -> None:
             raise OSError(err, os.strerror(err), str(dest))
     if os.path.isdir(source) and not os.path.islink(source):
         if os.path.lexists(dest):
-            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
+            raise _exists_error(dest)
         os.rename(source, dest)  # rename(2) refuses to replace a non-empty dir
         return
     try:
         os.link(source, dest, follow_symlinks=False)
+    except FileExistsError:
+        raise _exists_error(dest) from None
     except PermissionError:
         # fs.protected_hardlinks, or no hardlinks: check, then plain rename
         if os.path.lexists(dest):
-            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
+            raise _exists_error(dest) from None
         os.rename(source, dest)
         return
     os.unlink(source)
+
+
+def _exists_error(dest: Path) -> FileExistsError:
+    """FileExistsError naming dest (link(2) would name the source)"""
+    return FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
 
 
 def _place(temp: Path, final: Path, move: bool) -> None:
@@ -425,7 +432,7 @@ def rename_replacing(
         return None
     backup = take_backup(dest, backup_suffix, taken)
     try:
-        rename_no_clobber(source, dest, is_dir=False)
+        rename_no_clobber(source, dest)
     except BaseException:
         if not os.path.lexists(dest):
             os.replace(backup, dest)
@@ -433,7 +440,7 @@ def rename_replacing(
     return backup
 
 
-def rename_no_clobber(source: Path, dest: Path, is_dir: bool) -> None:
+def rename_no_clobber(source: Path, dest: Path) -> None:
     """Move within one filesystem without replacing an existing destination.
 
     Raises FileExistsError if dest exists (see rename_noreplace).

@@ -306,6 +306,10 @@ what to use instead.
 - `syncfs` reports write-back errors from Linux 5.8; on older kernels a disk
   error during the flush may go unnoticed.
 - NFS, ZFS and other filesystems not available in the test environment.
+- Without `renameat2(RENAME_NOREPLACE)` (Linux before 3.15, or a filesystem
+  that rejects the flag) a directory is renamed after an existence check: an
+  empty directory created at that same instant can be replaced. Files are
+  still claimed atomically, through `link(2)`.
 
 ## 15. Pending work
 

@@ -98,6 +98,44 @@ Large-scale performance tests:
 sudo RUN_LARGE_SCALE_TESTS=1 .venv/bin/python3 -m pytest tests/test_e2e.py::TestLargeScalePerformance -v
 ```
 
+### Mutation Testing
+
+Mutation testing checks that the tests notice when the code changes. It is run by
+hand on the modules that decide whether data is replaced or deleted
+(`smartmove/core/transfer.py`, `smartmove/core/policy.py`), with
+[mutmut](https://github.com/boxed/mutmut) 3, on a copy of the repository, because
+mutmut rewrites the files in place:
+
+```toml
+# appended to the copy's pyproject.toml
+[tool.mutmut]
+source_paths = ["smartmove"]
+do_not_mutate = ["smartmove/cli.py", "..."]  # every other module
+also_copy = ["tests", "docs"]
+pytest_add_cli_args_test_selection = ["tests/test_transfer.py", "tests"]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q", "-x", "--ignore=tests/test_version.py"]
+```
+
+Then run `mutmut run` and `mutmut results`. To let subprocess-based tests import
+the mutated code, put a directory holding a `smartmove` symlink to
+`mutants/smartmove` on `PYTHONPATH`. mutmut drops path entries that resolve to the
+working directory, so `PYTHONPATH=mutants` does not work. `tests/test_version.py`
+needs the installed package metadata.
+
+Last result (0.4.0): 582 of 623 mutants killed (the first run killed 371 of 631).
+Every survivor was checked by hand. Most are equivalent on Linux: for example
+`follow_symlinks=None` instead of `False`, `O_DIRECTORY` variants on a path that
+is always a directory, or `os.link(..., follow_symlinks=True)`, which CPython
+implements with `link(2)`, a call that does not follow symlinks. Known and
+accepted:
+
+- the cache drop (`posix_fadvise`) in `disk_digest` cannot be observed by a test;
+- the device-node mode before `chmod` is only testable as root, and mutmut runs
+  without root;
+- the texts of two log messages (`apply_directory_metadata`, `_copy_times`).
+
+A new surviving mutant is a missing test until shown otherwise.
+
 ## Code Quality
 
 - **Formatting**: Black + isort

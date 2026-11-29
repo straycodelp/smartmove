@@ -142,7 +142,7 @@ class SameFilesystemMove:
                     self.report.backups_created += 1
                     self.ledger.record(backup)
             else:
-                rename_no_clobber(src, dst, is_dir)
+                rename_no_clobber(src, dst)
         except FileExistsError:
             self._skip(DestinationConflict(dst, "Destination exists", True))
             return

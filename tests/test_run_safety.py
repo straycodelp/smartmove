@@ -6,6 +6,7 @@ still exists somewhere (at the source or at the destination).
 """
 
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -172,7 +173,7 @@ def test_temporary_copy_is_never_readable_by_others(cross_fs, monkeypatch):
     (src / "secret").write_text("key")
     os.chmod(src / "secret", 0o600)
     seen_modes = []
-    real_copyfile = fs_module.copy_regular.__globals__["shutil"].copyfile
+    real_copyfile = shutil.copyfile
 
     def spy_copyfile(source, dest, *args, **kwargs):
         result = real_copyfile(source, dest, *args, **kwargs)
