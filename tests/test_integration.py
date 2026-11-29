@@ -100,7 +100,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
                 )
 
     def test_single_file_move_same_filesystem(self):
-        """Test moving single file on same filesystem"""
         source_file = self.source_dir / "test.txt"
         dest_file = self.dest_dir / "moved.txt"
 
@@ -112,8 +111,7 @@ class TestSmartMoveIntegration(unittest.TestCase):
         self.assertTrue(success)
         self.assertTrue(source_file.exists())
 
-    def test_directory_with_hardlinks_comprehensive(self):
-        """Test directory move with complex hardlink scenarios"""
+    def test_directory_with_hardlink_groups(self):
         file_groups = {
             "simple_group": ("Simple content", ["file1.txt", "subdir1/file1_link.txt"]),
             "scattered_group": (
@@ -154,14 +152,13 @@ class TestSmartMoveIntegration(unittest.TestCase):
                     file.exists(), f"Source file should remain in dry run: {file}"
                 )
 
-    def test_cross_scope_hardlinks(self):
-        """Test hardlinks that span outside the move scope"""
+    def test_outside_hardlinks(self):
 
         with patch.object(
             CrossFilesystemMover, "_find_mount_point", return_value=self.temp_dir
         ):
             outside_file = self.temp_dir / "outside_scope.txt"
-            outside_file.write_text("Cross-scope content")
+            outside_file.write_text("outside content")
 
             source_subdir = self.source_dir / "move_this"
             source_subdir.mkdir()
@@ -184,7 +181,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
             self.assertEqual(mapped_dest, expected_dest)
 
     def test_mount_point_detection_integration(self):
-        """Test mount point detection with nested structures"""
         deep_path = self.source_dir / "very" / "deep" / "nested" / "structure"
         deep_path.mkdir(parents=True)
         deep_file = deep_path / "file.txt"
@@ -210,7 +206,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
         self.assertTrue(is_ancestor, "Mount point should be ancestor of source file")
 
     def test_performance_with_many_hardlinks(self):
-        """Test performance with many hardlinked files"""
         file_groups = {}
         num_groups = 10
 
@@ -241,7 +236,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
                 self.assertTrue(file.exists(), "Source files should remain in dry run")
 
     def test_parent_directory_creation(self):
-        """Test automatic parent directory creation"""
         source_file = self.source_dir / "test.txt"
         dest_file = self.dest_dir / "new" / "nested" / "path" / "file.txt"
 
@@ -253,7 +247,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
         self.assertTrue(success)
 
     def test_filesystem_detection_integration(self):
-        """Test same vs different filesystem detection"""
         source_file = self.source_dir / "test.txt"
         dest_file_same = self.dest_dir / "moved.txt"
         source_file.write_text("test content")
@@ -293,7 +286,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
                 )
 
     def test_error_handling_missing_source(self):
-        """Test error handling for missing source"""
         nonexistent = self.source_dir / "missing.txt"
         dest_file = self.dest_dir / "moved.txt"
 
@@ -303,7 +295,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
         self.assertIn("Source does not exist", str(context.exception))
 
     def test_error_handling_missing_dest_parent(self):
-        """Test error handling for missing destination parent"""
         source_file = self.source_dir / "test.txt"
         dest_file = self.temp_dir / "nonexistent" / "moved.txt"
 
@@ -317,7 +308,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
         )
 
     def test_memory_index_caching(self):
-        """Test that memory index is built once and reused"""
         file_groups = {
             "test_group": (
                 "Test content",
@@ -353,7 +343,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
             )
 
     def test_destination_directory_detection(self):
-        """Test destination directory detection with trailing slash"""
         source_file = self.source_dir / "test.txt"
         source_file.write_text("test content")
 
@@ -366,7 +355,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
         self.assertEqual(mover.dest_path, expected_dest)
 
     def test_filesystem_detection_error_handling(self):
-        """Test filesystem detection with stat errors"""
         source_file = self.source_dir / "test.txt"
         source_file.write_text("test content")
         dest_file = self.dest_dir / "moved.txt"
@@ -396,7 +384,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
         self.assertEqual(mover.report.exit_code, 1)
 
     def test_progress_integration_with_move(self):
-        """Test progress reporting during directory move operations"""
         import io
         from contextlib import redirect_stdout
 
@@ -419,7 +406,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
         self.assertTrue("files" in output.lower() or "%" in output)
 
     def test_progress_disabled_in_quiet_mode(self):
-        """Test progress is disabled when quiet=True"""
         import io
         from contextlib import redirect_stdout
 
@@ -439,7 +425,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
         self.assertNotIn("%", captured_output.getvalue())
 
     def test_no_progress_flag_integration(self):
-        """Test --no-progress flag disables progress in FileMover"""
         for i in range(15):
             (self.source_dir / f"file_{i}.txt").write_text(f"content {i}")
 
@@ -462,7 +447,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
 
 
 class TestMountPointDetection(unittest.TestCase):
-    """Test mount point detection functionality"""
 
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
@@ -475,7 +459,6 @@ class TestMountPointDetection(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_find_mount_point_method_exists(self):
-        """Test that _find_mount_point method exists and works"""
 
         mover = CrossFilesystemMover(
             self.source_dir, self.dest_dir, dry_run=True, quiet=True, dir_manager=None
@@ -485,7 +468,6 @@ class TestMountPointDetection(unittest.TestCase):
         self.assertIsInstance(mover.dest_root, Path)
 
     def test_dry_run_with_nonexistent_destination_parent(self):
-        """Test dry-run with non-existent destination paths"""
         source_file = self.source_dir / "test.txt"
         source_file.write_text("test content")
 
@@ -496,7 +478,6 @@ class TestMountPointDetection(unittest.TestCase):
         self.assertTrue(success, "Dry-run should succeed even with non-existent parent")
 
     def test_space_validation_uses_mount_point(self):
-        """Test space validation uses mount point for non-existent paths"""
 
         source_file = self.source_dir / "test.txt"
         source_file.write_text("x" * 1000)
@@ -517,7 +498,6 @@ class TestMountPointDetection(unittest.TestCase):
 
 
 class TestCrossScopeHardlinks(unittest.TestCase):
-    """Test cross-scope hardlink destination mapping"""
 
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
@@ -529,17 +509,16 @@ class TestCrossScopeHardlinks(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
-    def test_cross_scope_hardlink_destination_mapping(self):
-        """Test cross-scope hardlink destination preserves directory structure"""
+    def test_outside_link_destination_mapping(self):
 
         source_file = self.source_dir / "test.txt"
         source_file.write_text("content")
 
         dest_file = self.dest_dir / "media" / "test.txt"
 
-        cross_scope_file = self.temp_dir / "backup" / "archive" / "test.txt"
-        cross_scope_file.parent.mkdir(parents=True)
-        os.link(source_file, cross_scope_file)
+        outside_file = self.temp_dir / "backup" / "archive" / "test.txt"
+        outside_file.parent.mkdir(parents=True)
+        os.link(source_file, outside_file)
 
         def mock_find_mount_point(path):
             return self.temp_dir
@@ -551,18 +530,17 @@ class TestCrossScopeHardlinks(unittest.TestCase):
                 source_file, dest_file, dry_run=True, quiet=True, dir_manager=None
             )
 
-            mapped_dest = mover.map_hardlink_destination(cross_scope_file)
+            mapped_dest = mover.map_hardlink_destination(outside_file)
             expected = self.temp_dir / "backup" / "archive" / "test.txt"
 
             self.assertEqual(
                 mapped_dest,
                 expected,
-                f"Cross-scope mapping: got {mapped_dest}, expected {expected}",
+                f"Outside link mapping: got {mapped_dest}, expected {expected}",
             )
 
 
 class TestLoggingAccuracy(unittest.TestCase):
-    """Test logging accuracy matches actual operations"""
 
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
@@ -575,7 +553,6 @@ class TestLoggingAccuracy(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_logged_paths_are_valid(self):
-        """Test that logged paths are valid and constructible"""
         import io
         from contextlib import redirect_stdout
 
@@ -606,7 +583,6 @@ class TestLoggingAccuracy(unittest.TestCase):
                 self.assertIsInstance(logged_path.parent, Path)
 
     def test_hardlink_mapping_consistency(self):
-        """Test logged paths match mapping function output"""
 
         source_file = self.source_dir / "main.txt"
         source_file.write_text("content")
@@ -647,7 +623,6 @@ class TestLoggingAccuracy(unittest.TestCase):
 
 
 class TestDirectoryDetection(unittest.TestCase):
-    """Test directory detection edge cases"""
 
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
@@ -660,7 +635,6 @@ class TestDirectoryDetection(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_directory_detection_handles_permission_errors(self):
-        """Test directory detection handles permission errors gracefully"""
         source_file = self.source_dir / "test.txt"
         source_file.write_text("content")
 
@@ -686,7 +660,6 @@ class TestDirectoryDetection(unittest.TestCase):
 
 
 class TestEdgeCaseHandling(unittest.TestCase):
-    """Test edge case handling for production readiness"""
 
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
@@ -699,7 +672,6 @@ class TestEdgeCaseHandling(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_process_interruption_infrastructure(self):
-        """Test that process interruption handling infrastructure exists"""
         source_file = self.source_dir / "test.txt"
         source_file.write_text("content")
         dest_file = self.dest_dir / "moved.txt"
@@ -744,7 +716,6 @@ class TestEdgeCaseHandling(unittest.TestCase):
         self.assertEqual(list(self.dest_dir.glob(".smartmove-*")), [])
 
     def test_symlink_preservation(self):
-        """Test symbolic link preservation behavior"""
         # Create target and symlink
         target_file = self.source_dir / "target.txt"
         target_file.write_text("target content")
@@ -771,7 +742,6 @@ class TestEdgeCaseHandling(unittest.TestCase):
 
     @unittest.skipIf(os.geteuid() == 0, "root bypasses directory write permissions")
     def test_destination_permission_validation(self):
-        """Test destination permission validation during initialization"""
         # Create unwritable destination
         restricted_dest = self.dest_dir / "restricted"
         restricted_dest.mkdir()
@@ -787,7 +757,6 @@ class TestEdgeCaseHandling(unittest.TestCase):
 
 
 class TestSymlinkBehavior(unittest.TestCase):
-    """Test symbolic link handling in detail"""
 
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
@@ -800,7 +769,6 @@ class TestSymlinkBehavior(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_relative_symlink_preservation(self):
-        """Test preservation of relative symlinks"""
         target_file = self.source_dir / "target.txt"
         target_file.write_text("target content")
 
@@ -819,7 +787,6 @@ class TestSymlinkBehavior(unittest.TestCase):
         )
 
     def test_absolute_symlink_preservation(self):
-        """Test preservation of absolute symlinks"""
         target_file = self.source_dir / "target.txt"
         target_file.write_text("target content")
 
@@ -835,7 +802,6 @@ class TestSymlinkBehavior(unittest.TestCase):
         self.assertTrue(moved_link.is_symlink(), "Should preserve absolute symlink")
 
     def test_broken_symlink_preservation(self):
-        """Test preservation of broken symlinks"""
         broken_link = self.source_dir / "broken.txt"
         os.symlink("nonexistent_target.txt", broken_link)
 
@@ -853,7 +819,6 @@ class TestSymlinkBehavior(unittest.TestCase):
         )
 
     def test_directory_symlink_preservation(self):
-        """Test preservation of directory symlinks"""
         target_dir = self.source_dir / "target_dir"
         target_dir.mkdir()
         (target_dir / "file.txt").write_text("content")
@@ -873,7 +838,6 @@ class TestSymlinkBehavior(unittest.TestCase):
 
 
 class TestRobustnessScenarios(unittest.TestCase):
-    """Test robustness against various failure scenarios"""
 
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
@@ -886,7 +850,6 @@ class TestRobustnessScenarios(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_readonly_files_handling(self):
-        """Test handling of readonly source files"""
         source_file = self.source_dir / "readonly.txt"
         source_file.write_text("readonly content")
         os.chmod(source_file, 0o444)  # Read-only
@@ -900,7 +863,6 @@ class TestRobustnessScenarios(unittest.TestCase):
         self.assertTrue(dest_file.exists(), "Readonly file should be moved")
 
     def test_unicode_filenames(self):
-        """Test handling of unicode filenames"""
         unicode_file = self.source_dir / "测试文件.txt"
         unicode_file.write_text("unicode content")
 
@@ -913,7 +875,6 @@ class TestRobustnessScenarios(unittest.TestCase):
         self.assertTrue(dest_file.exists(), "Unicode file should be moved")
 
     def test_special_characters_in_filenames(self):
-        """Test handling of special characters in filenames"""
         special_file = self.source_dir / "file with spaces & symbols!@#.txt"
         special_file.write_text("special content")
 

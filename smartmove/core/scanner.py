@@ -19,10 +19,10 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Filesystems that do not support hardlinks by specification
+# Filesystems without hardlinks: no scan needed
 FS_NO_HARDLINKS = {"vfat", "fat", "fat32", "msdos", "exfat"}
 
-# Filesystems that support hardlinks but where full-mount scan is very slow
+# Filesystems with hardlinks where a full scan is very slow
 FS_SLOW_SCAN = {"ntfs", "ntfs-3g", "fuse.ntfs-3g"}
 
 FIND_PRINTF_FORMAT = "%D %i %p\\0"
@@ -158,12 +158,19 @@ def _blkid_type(source: str) -> str:
         return ""
 
 
-def build_find_command(root: Path, cross_mounts: bool) -> list[str]:
-    cmd = ["find", str(root)]
-    if not cross_mounts:
-        cmd.append("-xdev")
-    cmd += ["-type", "f", "-links", "+1", "-printf", FIND_PRINTF_FORMAT]
-    return cmd
+def build_find_command(root: Path) -> list[str]:
+    """Hardlinked regular files on the filesystem of root (-xdev)"""
+    return [
+        "find",
+        str(root),
+        "-xdev",
+        "-type",
+        "f",
+        "-links",
+        "+1",
+        "-printf",
+        FIND_PRINTF_FORMAT,
+    ]
 
 
 def parse_find_output(output: bytes) -> dict[InodeKey, list[Path]]:
@@ -185,23 +192,20 @@ def parse_find_output(output: bytes) -> dict[InodeKey, list[Path]]:
     return index
 
 
-def run_find(root: Path, cross_mounts: bool, scan_type: str):
-    """Run find and return the parsed index, raising RuntimeError on failure"""
-    cmd = build_find_command(root, cross_mounts)
+def run_find(root: Path) -> dict[InodeKey, list[Path]]:
+    """Index the hardlinks on the filesystem of root; RuntimeError on failure"""
     try:
         result = subprocess.run(
-            cmd, capture_output=True, timeout=FIND_TIMEOUT_SECONDS, check=True
+            build_find_command(root),
+            capture_output=True,
+            timeout=FIND_TIMEOUT_SECONDS,
+            check=True,
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError(
-            f"Hardlink detection timed out ({scan_type} scan). "
-            "This can happen on slow or incompatible filesystems (e.g. NTFS). "
-            "Retry with --source-scope to limit scan to the source directory, "
-            "or --no-hardlink-scan to skip hardlink detection entirely."
-        )
+            f"Scanning {root} for hardlinks timed out after "
+            f"{FIND_TIMEOUT_SECONDS} s; --outside-links=leave needs no scan"
+        ) from None
     except (subprocess.CalledProcessError, OSError) as e:
-        raise RuntimeError(
-            f"Hardlink detection failed ({scan_type} scan) - "
-            f"tool cannot preserve hardlinks: {e}"
-        )
+        raise RuntimeError(f"Scanning {root} for hardlinks failed: {e}") from e
     return parse_find_output(result.stdout)

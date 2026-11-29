@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""
-End-to-End Tests for SmartMove
-
-Tests outside-link modes, failure scenarios, and cross-scope hardlink preservation.
-Requires root privileges for loop device creation and filesystem mounting.
-"""
+"""End-to-end moves between ext4 loop filesystems (root only): outside links,
+failures, dry run, large-scale performance."""
 
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -131,8 +126,7 @@ class RealFilesystemTestSetup:
 
 
 @unittest.skipUnless(os.geteuid() == 0, "E2E tests require root")
-class TestComprehensiveE2E(unittest.TestCase):
-    """E2E tests with comprehensive scanning and failure scenarios"""
+class TestLoopFilesystemMoves(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
@@ -190,7 +184,6 @@ class TestComprehensiveE2E(unittest.TestCase):
             self.assertEqual(move.report.outside_links, [])
 
     def test_failure_scenarios(self):
-        """Test various failure conditions"""
 
         with RealFilesystemTestSetup() as (fs1_mount, fs2_mount):
             # Test 1: Invalid source path
@@ -201,7 +194,6 @@ class TestComprehensiveE2E(unittest.TestCase):
                 FileMover(nonexistent_source, dest_invalid, dry_run=False, quiet=True)
 
             self.assertIn("Source does not exist", str(context.exception))
-            print("✓ Invalid source detection works")
 
             # Test 2: Invalid destination parent without create_parents
             valid_source = fs1_mount / "test.txt"
@@ -220,13 +212,10 @@ class TestComprehensiveE2E(unittest.TestCase):
             self.assertIn(
                 "Destination parent directory does not exist", str(context.exception)
             )
-            print("✓ Invalid destination parent detection works")
 
-    def test_cross_scope_hardlink_validation(self):
-        """Test comprehensive validation of cross-scope hardlinks"""
+    def test_outside_links_keep_their_directory_structure(self):
 
         with RealFilesystemTestSetup() as (fs1_mount, fs2_mount):
-            # Create complex cross-scope scenario
             source_dir = fs1_mount / "move_me"
             source_dir.mkdir()
 
@@ -261,8 +250,7 @@ class TestComprehensiveE2E(unittest.TestCase):
             self.assertEqual(outside_file2.stat().st_nlink, 2)
             self.assertEqual(file3.stat().st_nlink, 3)
 
-            # Test with comprehensive scanning
-            dest_dir = fs2_mount / "comprehensive_moved"
+            dest_dir = fs2_mount / "moved"
             mover = FileMover(
                 source_dir,
                 dest_dir,
@@ -275,7 +263,6 @@ class TestComprehensiveE2E(unittest.TestCase):
             success = mover.move()
             self.assertTrue(success)
 
-            # Validate cross-scope hardlink preservation
             # Pattern 1: Both files should be moved with preserved structure
             moved_file1 = dest_dir / "subdir1" / "shared1.txt"
             moved_outside1 = (
@@ -287,9 +274,6 @@ class TestComprehensiveE2E(unittest.TestCase):
                     moved_file1.stat().st_ino, moved_outside1.stat().st_ino
                 )
                 self.assertEqual(moved_file1.stat().st_nlink, 2)
-                print(
-                    "✓ Pattern 1: Cross-scope hardlink preserved with directory structure"
-                )
 
             # Pattern 2: Original outside file and moved inside file should be linked
             moved_inside2 = dest_dir / "subdir2" / "internal2.txt"
@@ -302,9 +286,6 @@ class TestComprehensiveE2E(unittest.TestCase):
                     moved_inside2.stat().st_ino, moved_outside2.stat().st_ino
                 )
                 self.assertEqual(moved_inside2.stat().st_nlink, 2)
-                print(
-                    "✓ Pattern 2: Outside→inside hardlink preserved with directory structure"
-                )
 
             # Pattern 3: All three links should be preserved
             moved_file3 = dest_dir / "shared3.txt"
@@ -316,14 +297,11 @@ class TestComprehensiveE2E(unittest.TestCase):
                 self.assertEqual(moved_link3a.stat().st_ino, base_inode)
                 self.assertEqual(moved_link3b.stat().st_ino, base_inode)
                 self.assertEqual(moved_file3.stat().st_nlink, 3)
-                print("✓ Pattern 3: Multiple cross-scope hardlinks preserved")
 
             # Verify source cleanup
             self.assertFalse(source_dir.exists())
-            print("✓ Source directory properly cleaned up")
 
-    def test_dry_run_comprehensive_preview(self):
-        """Test dry-run mode with comprehensive scanning"""
+    def test_dry_run_changes_nothing(self):
 
         with RealFilesystemTestSetup() as (fs1_mount, fs2_mount):
             # Create test structure
@@ -336,7 +314,6 @@ class TestComprehensiveE2E(unittest.TestCase):
             outside_link = fs1_mount / "outside.txt"
             os.link(test_file, outside_link)
 
-            # Test dry-run with comprehensive
             dest_dir = fs2_mount / "preview_moved"
             mover = FileMover(
                 source_dir,
@@ -358,51 +335,38 @@ class TestComprehensiveE2E(unittest.TestCase):
 
             # Verify hardlinks still intact
             self.assertEqual(test_file.stat().st_nlink, 2)
-            print("✓ Dry-run preserves source files and shows comprehensive preview")
 
 
 class TestLargeScalePerformance(unittest.TestCase):
-    """Separate large-scale performance tests"""
 
     @unittest.skipUnless(
         os.environ.get("RUN_LARGE_SCALE_TESTS") == "1",
         "Large scale tests skipped (set RUN_LARGE_SCALE_TESTS=1 to enable)",
     )
-    def test_large_scale_comprehensive_performance(self):
-        """Large-scale performance test with comprehensive scanning"""
+    def test_large_scale_move(self):
 
         with RealFilesystemTestSetup(size_mb=4096) as (fs1_mount, fs2_mount):
-            # Create large test structure
             source_dir = fs1_mount / "large_test"
             source_dir.mkdir()
 
             num_file_groups = 25000
             links_per_group = 12
 
-            print(f"Creating {num_file_groups * (links_per_group + 1)} files...")
-            creation_start = time.time()
-
             for i in range(num_file_groups):
                 group_dir = source_dir / f"group_{i:05d}"
                 group_dir.mkdir()
 
-                # Create original file
                 original = group_dir / f"original_{i}.txt"
                 original.write_text(f"Content {i}")  # Small content
 
-                # Create hardlinks in different subdirectories
                 for j in range(links_per_group):
                     link_dir = source_dir / f"links_{j:02d}"
                     link_dir.mkdir(exist_ok=True)
                     link = link_dir / f"link_{i:05d}_{j}.txt"
                     os.link(original, link)
 
-            creation_time = time.time() - creation_start
-
-            # Test comprehensive scanning performance
             dest_dir = fs2_mount / "large_moved"
 
-            move_start = time.time()
             mover = FileMover(
                 source_dir,
                 dest_dir,
@@ -412,7 +376,6 @@ class TestLargeScalePerformance(unittest.TestCase):
                 outside_links="move",
             )
             success = mover.move()
-            move_time = time.time() - move_start
 
             self.assertTrue(success)
 
@@ -420,72 +383,44 @@ class TestLargeScalePerformance(unittest.TestCase):
             moved_files = list(dest_dir.rglob("*.txt"))
             self.assertEqual(len(moved_files), total_files)
 
-            print(f"✓ Large scale test: {total_files} files")
-            print(f"  Creation time: {creation_time:.2f}s")
-            print(f"  Move time: {move_time:.2f}s")
-            print(f"  Files per second: {total_files / move_time:.1f}")
-
     @unittest.skipUnless(os.geteuid() == 0, "E2E tests require root")
     def test_hardlink_detection_performance_only(self):
-        """Benchmark hardlink detection speed on large existing dataset
-
-        Tests the core _build_hardlink_index() performance by:
-        1. Creating large hardlink dataset (60k files, 10k hardlink groups)
-        2. Measuring only the scanning phase (dry_run=True)
-        3. Validating detection accuracy and speed thresholds
-
-        This isolates hardlink detection from file I/O operations.
-        """
+        """The --outside-links=move scan indexes 60,000 links in under 10 s"""
 
         with RealFilesystemTestSetup(size_mb=2048) as (fs1_mount, fs2_mount):
-            # Phase 1: Create test dataset (timing not counted toward scan performance)
             base_dir = fs1_mount / "existing_dataset"
             base_dir.mkdir()
 
-            setup_start = time.time()
-            for i in range(10000):  # Create 10,000 hardlink groups
+            for i in range(10000):
                 group_dir = base_dir / f"group_{i:05d}"
                 group_dir.mkdir()
 
-                # Create original file
                 original = group_dir / f"file_{i}.txt"
                 original.write_text(f"content_{i}")
 
-                # Create 5 hardlinks per group = 60,000 total files
                 for j in range(5):
                     link_dir = base_dir / f"links_{j}"
                     link_dir.mkdir(exist_ok=True)
                     link_path = link_dir / f"hardlink_{i:05d}_{j}.txt"
                     os.link(original, link_path)
 
-            setup_time = time.time() - setup_start
             total_files = 60000  # 10k originals + 50k hardlinks
 
-            # Phase 2: Benchmark hardlink detection (the actual test)
             scan_start = time.time()
             mover = CrossFilesystemMover(
                 base_dir,
                 fs2_mount / "moved",
-                dry_run=True,  # Skip file operations, test scanning only
+                dry_run=True,
                 quiet=True,
-                outside_links="move",  # the filesystem-wide scan being benchmarked
+                outside_links="move",
             )
 
-            # Trigger hardlink index building - this is what we're benchmarking
             mover._build_hardlink_index()
             scan_time = time.time() - scan_start
 
-            # Phase 3: Validate results
             hardlink_groups = len(mover.hardlink_index)
             indexed_files = sum(len(paths) for paths in mover.hardlink_index.values())
 
-            # Report performance metrics
-            print(f"Dataset creation: {setup_time:.2f}s for {total_files} files")
-            print(f"Hardlink detection: {scan_time:.2f}s")
-            print(f"Detection rate: {total_files / scan_time:.0f} files/sec")
-            print(f"Found {hardlink_groups} hardlink groups ({indexed_files} files)")
-
-            # Performance requirements
             self.assertEqual(
                 hardlink_groups, 10000, "Should detect all hardlink groups"
             )
@@ -496,15 +431,3 @@ class TestLargeScalePerformance(unittest.TestCase):
             self.assertGreater(
                 total_files / scan_time, 5000, "Should process >5k files/sec"
             )
-
-
-if __name__ == "__main__":
-    print("SmartMove Comprehensive E2E Tests")
-    print("=" * 50)
-
-    if os.geteuid() != 0:
-        print("Error: E2E tests require root privileges")
-        print("Usage: sudo python3 tests/test_comprehensive_e2e.py")
-        sys.exit(1)
-
-    unittest.main(verbosity=2)

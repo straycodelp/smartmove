@@ -1,128 +1,111 @@
 # SmartMove [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=smartmove&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=smartmove) [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=smartmove&metric=coverage)](https://sonarcloud.io/summary/new_code?id=smartmove)
 
-`smv` moves files and directories like `mv`, including between filesystems, and
-keeps hardlinks intact where `mv` and `rsync` break them. It deletes a source only
-after its copy is complete, verified and on disk, and it never overwrites anything
-unless you ask.
+`smv` moves files and directories like `mv`, also between filesystems, and keeps
+hardlinks intact. A source is deleted only after its copy is complete, verified
+and on disk. Nothing is overwritten unless you ask.
 
-The exact behaviour, rule by rule, is in **[docs/SPEC.md](docs/SPEC.md)**; this
-README explains it with examples. Where they differ, the specification wins.
+Full behaviour: [docs/SPEC.md](docs/SPEC.md).
 
 ## Installation
 
 ```bash
 pipx install git+https://github.com/straycodelp/smartmove.git
-sudo ln -sf ~/.local/bin/smv /usr/local/bin/smv   # so that `sudo smv` works
+sudo ln -sf ~/.local/bin/smv /usr/local/bin/smv   # for sudo smv
 ```
 
-Linux only, Python 3.10 or later, no Python dependencies. Root is optional: without
-it, owners of files that belong to other users cannot be preserved (a warning says
-so). `findmnt` and `blkid` are used to detect filesystems; `find` only with
-`--outside-links=move`.
+Linux, Python 3.10+, no Python dependencies. Uses `findmnt` and `blkid`, and `find`
+with `--outside-links=move`. Without root, owners of other users' files are not
+preserved (with a warning).
 
 ## Usage
 
 ```bash
-smv SOURCE DEST              # like mv
-smv SOURCE... DIRECTORY      # several sources into a directory
+smv SOURCE DEST
+smv SOURCE... DIRECTORY
 smv -t DIRECTORY SOURCE...
 
 smv /mnt/ssd/movie /mnt/hdd/                 # -> /mnt/hdd/movie
-smv /mnt/ssd/movie /mnt/hdd/movie --dry-run  # show what would happen
+smv /mnt/ssd/movie /mnt/hdd/movie --dry-run
 smv -p /mnt/ssd/docs /mnt/hdd/new/place/     # create missing parents
-smv /mnt/ssd/movies/*.mkv /mnt/hdd/movies/
-smv -T src/photos dst/photos                 # merge into dst/photos itself
+smv -T src/photos dst/photos                 # merge into dst/photos
 ```
 
-All operands are checked before anything moves: an empty or missing operand, a
-source given twice or inside another source, a directory moved into itself, a
-source and destination that are the same file, or a missing target directory are
-refused up front (exit status 1). With several sources each one is moved even if
-another fails.
-
-### Options
+Invalid operands are refused before anything moves (exit status 1): empty or
+missing operands, a source given twice or inside another source, a directory moved
+into itself, source and destination being the same file, a missing target
+directory. With several sources, one failing does not stop the others.
 
 | Option | Meaning |
 |--------|---------|
 | `-t DIR`, `--target-directory DIR` | move all sources into DIR |
-| `-T`, `--no-target-directory` | take DEST literally (merge into it) |
+| `-T`, `--no-target-directory` | take DEST literally |
 | `-p`, `--parents` | create missing parent directories (or the target directory) |
 | `-f`, `--force` | replace existing destination files |
-| `-i`, `--interactive` | ask before replacing (no answer means no) |
+| `-i`, `--interactive` | ask before replacing; no answer means no |
 | `-b`, `--backup` | keep replaced files as `NAME~`, or the first free `NAME.~N~` |
 | `-S SUFFIX`, `--suffix SUFFIX` | backup suffix (default `~`) |
 | `-u`, `--update` | replace only with a newer source |
-| `--outside-links leave\|move` | hardlinks outside the sources (default `leave`, see below) |
+| `--outside-links leave\|move` | hardlinks outside the sources (default `leave`) |
 | `--verify` | re-read every copy from disk before deleting its source |
-| `--dry-run` | show what a real run would do, change nothing |
-| `-v`, `--verbose` / `--debug` | more messages (`--debug` needs `-v`) |
+| `--dry-run` | report what a real run would do, change nothing |
+| `-v`, `--verbose`; `--debug` | more messages (`--debug` needs `-v`) |
 | `-q`, `--quiet` | errors only, no summary |
 | `--no-progress` | no progress bar |
-| `--json` | print only a JSON report on stdout |
-
-`--comprehensive`, `--source-scope` and `--no-hardlink-scan` were removed in 0.4.0;
-using them is an error that says what to use instead.
+| `--json` | JSON report on stdout |
 
 ## How a move works
 
-On the **same filesystem** everything is a `rename`: nothing is copied, inodes and
-hardlinks stay as they are. If the destination directory exists the two trees are
-merged entry by entry.
+Same filesystem: `rename` only. Nothing is copied; an existing destination
+directory is merged entry by entry.
 
-Across **filesystems**, for every entry:
+Across filesystems, for each entry:
 
-1. it is copied under a temporary name, readable only by its owner, then given the
-   source's owner, permissions (setuid/setgid included), times and extended
-   attributes;
-2. the copy is checked: same size, and the source did not change while copying;
-3. it gets its final name, never replacing something that appeared meanwhile;
-4. every 1,000 entries or 512 MiB the destination filesystem is flushed with
-   `syncfs`; only then are those sources deleted, after checking once more that
-   each one is still the file that was copied.
+1. copy under a temporary name readable only by the owner, then apply owner,
+   permissions (setuid/setgid included), times and extended attributes;
+2. check the copy: same size, source unchanged while copying;
+3. give it its final name, never replacing an entry that appeared meanwhile;
+4. every 1,000 entries or 512 MiB, flush the destination filesystem (`syncfs`),
+   check each source once more, then delete the sources.
 
-If anything fails, the source stays and the copy is rolled back (a backup is put
-back). Interrupted with Ctrl+C or `kill`, every file still exists intact at the
-source, the destination or both, no temporary file is left, and the summary is
-printed (exit status 130 or 143).
+On a failure the source stays and the copy is rolled back, backup included. On
+Ctrl+C or `kill`, every file exists at the source, the destination or both, no
+temporary file is left, and the summary is printed (exit status 130 or 143).
 
-Symlinks are moved as symlinks (never followed), empty directories and FIFOs are
-recreated, devices too when running as root. Sockets cannot be copied across
-filesystems and stay where they are. Sparse files are written out in full.
+Symlinks are moved as symlinks. Empty directories and FIFOs are recreated, devices
+too as root. Sockets stay at the source. Sparse files are written out in full.
 
-`--verify` additionally hashes each source while copying and re-reads the copy
-from disk after the flush; on a mismatch the source is kept. On tmpfs, NFS, FUSE
-and ZFS the cache may not be bypassed, so there it is best effort.
+`--verify` hashes each source while copying and re-reads the copy from disk after
+the flush; on a mismatch the source is kept. On tmpfs, NFS, FUSE and ZFS the page
+cache may not be bypassed.
 
 ## Existing destinations
 
-| Option | An existing destination file is... |
-|--------|------------------------------------|
-| *(none)* | skipped with a warning suggesting `--force` (exit status 2) |
+| Option | An existing destination file is |
+|--------|---------------------------------|
+| none | skipped with a warning (exit status 2) |
 | `-f` | replaced |
 | `-b` | moved to `NAME~` (or the first free `NAME.~N~`), then replaced |
-| `-u` | replaced only if the source is newer; otherwise left alone and reported as *up to date* (not a conflict) |
-| `-i` | replaced only if you answer `y` (one question per hardlink group) |
+| `-u` | replaced only if the source is newer, otherwise left and reported as up to date |
+| `-i` | replaced only on `y` (one question per hardlink group) |
 
-`-b` and `-u` combine with each other and with `-f` or `-i`. Whatever the options,
-a directory is never replaced by a file or vice versa, and nothing created earlier
-in the same run is ever replaced, so two sources with the same name cannot
-overwrite each other.
+`-b` and `-u` combine with each other and with `-f` or `-i`. A directory is never
+replaced by a file or the other way round, and nothing created earlier in the same
+run is replaced.
 
 ## Hardlinks
 
-Links of one file that are **inside** the moved sources stay links of one file at
-the destination. Across filesystems this is all or nothing for each file.
+Links of one file inside the moved sources stay links of one file. Across
+filesystems a hardlinked file moves with all its inside links or not at all.
 
-Links **outside** the sources (for example `downloads/x` while moving `media/`,
-where `media/x` is a hardlink of it):
+Links outside the sources, e.g. `downloads/x` while moving `media/` with
+`media/x` linked to it:
 
-- `--outside-links=leave` (default): they stay where they are, with their data. No
-  filesystem-wide scan is needed. Across filesystems the moved copy then no
-  longer shares data with them: such files are listed in the report and a warning
-  suggests the other mode. On the same filesystem nothing changes, the link stays.
-- `--outside-links=move`: they are found with a scan of the source filesystem and
-  moved too, to the same path relative to the destination filesystem's root, so
-  they may end up outside DEST:
+- `--outside-links=leave` (default): they stay where they are. Across filesystems
+  the moved copy no longer shares data with them; these files are listed in the
+  report. No filesystem scan.
+- `--outside-links=move`: they are found by scanning the source filesystem and
+  moved to the same path relative to the destination filesystem root, possibly
+  outside DEST:
 
 ```bash
 # /mnt/ssd/data/downloads/file.txt and /mnt/ssd/data/media/file.txt are one file
@@ -130,20 +113,19 @@ smv --outside-links=move /mnt/ssd/data/media /mnt/hdd/data/media
 # -> /mnt/hdd/data/media/file.txt and /mnt/hdd/data/downloads/file.txt, still linked
 ```
 
-A link that lies inside another source of the same command always goes with that
-source. If links would land on different filesystems at the destination, one copy
-is made per filesystem, with a warning.
+A link inside another source of the same command moves with that source. Links
+that would land on different destination filesystems get one copy per filesystem.
 
 ## Output
 
-Messages go to stderr; actions, the progress bar and a final summary to stdout:
+Messages go to stderr; actions, the progress bar and the summary to stdout:
 
 ```
 Moved 4500 entries, 13.7 MiB copied, 500 hardlink groups; 0 skipped, 0 failed
 ```
 
-With `--json`, stdout holds only this document (with several sources: totals, plus
-one document per source under `moves`, and `"source": null`):
+`--json` prints only this document on stdout. With several sources: totals,
+`"source": null`, and one document per source under `moves`.
 
 ```json
 {
@@ -167,30 +149,28 @@ one document per source under `moves`, and `"source": null`):
 }
 ```
 
-`status` is `ok`, `partial` (some entries skipped), `failed`, `error` (could not
-start) or `interrupted`; `method` is `copy`, `rename` or `mixed`.
+`status`: `ok`, `partial`, `failed`, `error` (could not start), `interrupted`.
+`method`: `copy`, `rename`, `mixed`.
 
 ## Exit status
 
 | Code | Meaning |
 |------|---------|
-| 0 | everything was moved (up-to-date entries are not a problem) |
-| 1 | something failed, or an invalid command; affected entries stayed at the source |
-| 2 | some entries were skipped (conflicts or "no" answers), nothing failed |
-| 130 / 143 | interrupted by SIGINT / SIGTERM; nothing was lost |
+| 0 | everything moved (up-to-date entries included) |
+| 1 | something failed, or invalid command; failed entries stayed at the source |
+| 2 | some entries skipped, nothing failed |
+| 130, 143 | interrupted by SIGINT, SIGTERM |
 
 ## Known limits
 
-- A real power loss cannot be tested; it is simulated by stopping at every step.
-- On kernels older than 5.8 `syncfs` does not report write-back errors.
-- Change time, birth time, `chattr` flags, extended attributes of directories and
-  sparseness are not preserved.
+- Not preserved: change time, birth time, `chattr` flags, extended attributes of
+  directories, sparseness.
+- Before Linux 5.8, `syncfs` does not report write-back errors.
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md): every rule of the specification is
-verified by tests on real filesystems, and the build fails if one is not.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT License - see LICENSE file for details.
+MIT, see [LICENSE](LICENSE).

@@ -1,20 +1,12 @@
 # SmartMove behaviour specification
 
-**Status: agreed; implementation in progress (see section 15).**
+This document defines what `smv` does. Every rule has an identifier; the tests
+that verify a rule are marked `@pytest.mark.spec("RULE-ID")`, and
+`tests/test_spec_coverage.py` fails when a rule has no test or when `--help`
+and this document disagree on the options.
 
-This document is normative: it defines what `smv` does. The code must follow
-it and the test suite must prove it. Every rule has an identifier; every test
-names the rules it verifies with `@pytest.mark.spec("RULE-ID")`, and
-`tests/test_spec_coverage.py` fails the build when an implemented rule has no
-test, a test names an unknown rule, or `--help` and this document disagree on
-the options. The README explains and gives examples; when the two disagree,
-this document wins.
-
-**Conventions.** Rules are requirements written in the present tense: "is
-moved" means "must be moved", "never" means "must not, under any option".
-Section names follow the usual Unix manual terms (operands, options, exit
-status). Rules marked **[not implemented yet]** describe agreed behaviour that
-the current code does not have yet; section 15 lists them.
+Rules are written in the present tense: "is moved" means "must be moved";
+"never" means "under no option".
 
 ## 0. Terms
 
@@ -288,17 +280,7 @@ Every option the command accepts, with the rules that define it.
   used to skip the scan on filesystems without hardlinks and to warn on slow
   ones); `find` only for `--outside-links=move`.
 
-## 13. Removed options (REMOVED)
-
-Using a removed option is a usage error (exit 1) whose message says why and
-what to use instead.
-
-- **REMOVED-01** `--comprehensive`: hardlinks are
-  identified per filesystem, so a scan across mounts can never find more.
-- **REMOVED-02** `--source-scope` and `--no-hardlink-scan`: the default `--outside-links=leave` never scans
-  and never touches outside links.
-
-## 14. Not covered (known limits)
+## 13. Known limits
 
 - Real power loss or kernel crashes cannot be reproduced; they are simulated by
   stopping the run at every step of section 7.
@@ -310,7 +292,3 @@ what to use instead.
   that rejects the flag) a directory is renamed after an existence check: an
   empty directory created at that same instant can be replaced. Files are
   still claimed atomically, through `link(2)`.
-
-## 15. Pending work
-
-Nothing pending: every rule above is implemented and verified.

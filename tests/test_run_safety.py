@@ -1,5 +1,5 @@
 """
-Regressions found by the independent review (real filesystems).
+Run-level safety on real filesystems: the run ledger, source re-checks, rollback.
 
 Invariant checked throughout: after the run, every source file's original content
 still exists somewhere (at the source or at the destination).
@@ -38,7 +38,7 @@ def all_contents(*roots):
 
 
 class TestBackupNeverClobbersThisRun:
-    """Review #1: with --backup, x's backup must not overwrite a just-moved x~"""
+    """With --backup, the backup of x never overwrites an x~ moved by the same run"""
 
     def _tree_where_backup_name_comes_first(self, src):
         for order in (("x", "x~"), ("x~", "x")):
@@ -70,7 +70,7 @@ class TestBackupNeverClobbersThisRun:
 
 
 class TestSourceChangedBeforeDeletion:
-    """Review #2: a source modified after its copy must not be deleted"""
+    """A source modified after its copy is kept"""
 
     @pytest.mark.spec("SAFE-04")
     def test_append_after_copy(self, cross_fs, monkeypatch):
@@ -114,7 +114,7 @@ class TestSourceChangedBeforeDeletion:
 
 
 class TestNeverOverwriteWhatThisRunMoved:
-    """Review #3: like mv, never overwrite a file created earlier in the same run"""
+    """A file created earlier in the same run is never overwritten"""
 
     @pytest.mark.parametrize("flag", ["-f", "-u", "-b"])
     @pytest.mark.spec("CONFL-09")
@@ -151,7 +151,7 @@ class TestNeverOverwriteWhatThisRunMoved:
 
 @pytest.mark.spec("CONFL-06", "EXIT-01")
 def test_single_file_update_up_to_date_exits_0(cross_fs):
-    """Review #4"""
+    """A single file that is up to date is not a failure"""
     src_base, dst_base = cross_fs
     (src_base / "f").write_text("source")
     os.utime(src_base / "f", (1_000_000_000, 1_000_000_000))
@@ -166,7 +166,7 @@ def test_single_file_update_up_to_date_exits_0(cross_fs):
 
 @pytest.mark.spec("SAFE-01")
 def test_temporary_copy_is_never_readable_by_others(cross_fs, monkeypatch):
-    """Review #6: a 0600 file must not be world-readable while being copied"""
+    """A 0600 file is never readable by others while it is copied"""
     src_base, dst_base = cross_fs
     src = src_base / "tree"
     src.mkdir()
@@ -193,7 +193,7 @@ def test_temporary_copy_is_never_readable_by_others(cross_fs, monkeypatch):
 
 @pytest.mark.spec("CONFL-10")
 def test_merge_onto_another_link_of_the_same_file(tmp_path):
-    """Review (low): rename onto the same inode is a silent no-op"""
+    """rename(2) onto another link of the same inode does nothing: a conflict"""
     (tmp_path / "src").mkdir()
     (tmp_path / "dst" / "src").mkdir(parents=True)
     (tmp_path / "src" / "x").write_text("x")
@@ -211,7 +211,7 @@ def test_merge_onto_another_link_of_the_same_file(tmp_path):
 @pytest.mark.parametrize("operands", [("-t", "", "{f}"), ("{f}", ""), ("", "{d}")])
 @pytest.mark.spec("OPER-06", "SAFE-08")
 def test_empty_operand_is_rejected(tmp_path, operands):
-    """As root, `-t ''` used to become `/` and moved the file to the root dir"""
+    """`-t ''` is an empty operand, never the root directory"""
     name = f"smartmove-empty-operand-{os.getpid()}"
     (tmp_path / name).write_text("x")
     args = [a.format(f=tmp_path / name, d=tmp_path) for a in operands]
@@ -225,7 +225,7 @@ def test_empty_operand_is_rejected(tmp_path, operands):
 
 
 class TestRollbackAfterFlushProblems:
-    """Review #7: what happens when something fails after the copy was committed"""
+    """A failure after the commit rolls the copy back"""
 
     @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
     @pytest.mark.spec("SAFE-05", "VERIFY-01")
@@ -283,7 +283,7 @@ class TestRollbackAfterFlushProblems:
 
 
 class TestHardlinksAcrossSources:
-    """Review #8: a link inside another source of the same call goes with it"""
+    """A link inside another source of the same run moves with that source"""
 
     @pytest.mark.spec("LINK-06")
     def test_directories(self, cross_fs):
@@ -319,8 +319,8 @@ class TestHardlinksAcrossSources:
 def test_inode_collision_with_different_identity_is_not_a_hardlink(
     cross_fs, monkeypatch
 ):
-    """Review #5: on FUSE/overlay a (dev, ino) pair may be shared by unrelated
-    files; members of a hardlink group must also agree on size, mtime and mode"""
+    """On FUSE or overlays unrelated files may share (dev, ino); links of one
+    file must also agree on size, mtime and mode"""
     from smartmove.core.filesystem import CrossFilesystemMover
 
     src_base, dst_base = cross_fs

@@ -1,9 +1,4 @@
-"""Contracts of the transfer primitives that the end-to-end tests cannot reach.
-
-Written from the mutation-testing report (step e): each test pins down a
-behaviour that a surviving mutant showed to be unchecked. Equivalent
-mutants (e.g. follow_symlinks=None instead of False) are not chased.
-"""
+"""Contracts of the transfer primitives: error values, rollback, races, syncfs."""
 
 import ctypes
 import errno

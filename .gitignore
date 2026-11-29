@@ -17,6 +17,7 @@ dist/
 htmlcov/
 coverage.xml
 test-results.xml
+mutants/
 
 # SonarQube
 .sonar/

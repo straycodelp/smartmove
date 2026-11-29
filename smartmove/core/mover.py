@@ -1,8 +1,4 @@
-"""
-File Mover
-
-Main orchestrator for file moving operations.
-"""
+"""FileMover: validates one move and runs it as rename or copy"""
 
 from __future__ import annotations
 
@@ -22,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 class FileMover:
-    """Main orchestrator for file moving operations"""
+    """One source moved to one destination (same or other filesystem)"""
 
     def __init__(
         self,
@@ -46,12 +42,11 @@ class FileMover:
         self.source_path = Path(source_path)
         self.dest_path = Path(dest_path)
 
-        # Handle directory destinations (-T: the destination is taken literally)
+        # OPER-01: into an existing directory, unless -T (OPER-03)
         if not no_target_directory and (
             str(dest_path).endswith("/")
             or (self.dest_path.exists() and self.dest_path.is_dir())
         ):
-            # If destination is a directory, append source filename
             self.dest_path = self.dest_path / self.source_path.name
 
         self.create_parents = create_parents
@@ -178,7 +173,7 @@ class FileMover:
         return cross_mover.move_file()
 
     def move(self):
-        """Execute the move operation"""
+        """Move; False if anything failed (details in self.report)"""
         if self.already_moved:
             self._print_action(
                 f"Already moved with a hardlink group: {self.source_path}"
@@ -187,7 +182,6 @@ class FileMover:
         if self.dry_run:
             self._print_action("DRY RUN - Previewing actions only")
 
-        # Create parent directory if needed
         if self.create_parents and not self.dest_path.parent.exists():
             self.dir_manager.ensure_directory(self.dest_path.parent)
             if not self.dry_run:

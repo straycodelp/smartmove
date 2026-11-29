@@ -44,8 +44,12 @@ packages = ["smartmove", "smartmove.core", "smartmove.utils"]
 [tool.black]
 target-version = ["py310", "py311", "py312"]
 
+[tool.isort]
+profile = "black"
+skip_gitignore = true
+
 [tool.coverage.run]
-omit = ["tests/*"]
+omit = ["tests/*", "mutants/*"]
 
 [tool.coverage.report]
 exclude_lines = [
@@ -53,3 +57,13 @@ exclude_lines = [
     "def __repr__",
     "if __name__ == .__main__.:"
 ]
+
+# Mutation testing: scripts/mutation-test.sh (see CONTRIBUTING.md)
+[tool.mutmut]
+source_paths = ["smartmove"]
+only_mutate = ["smartmove/core/transfer.py", "smartmove/core/policy.py"]
+also_copy = ["tests", "docs"]
+# Under mutmut, collecting tests/scenarios first fails to import smartmove;
+# any plain test module first avoids it.
+pytest_add_cli_args_test_selection = ["tests/test_transfer.py", "tests"]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q", "-x", "--ignore=tests/test_version.py"]

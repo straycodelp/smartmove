@@ -1,8 +1,4 @@
-"""
-Progress Reporter
-
-Provides a class to report progress of file operations in the terminal.
-"""
+"""Progress bar on stdout, Unicode or ASCII"""
 
 import locale
 import logging
@@ -41,23 +37,20 @@ class ProgressReporter:
             return False
 
     def _calculate_stats(self):
-        """Calculate rate and ETA"""
+        """(rate, ETA) strings; empty during the first second"""
         now = time.time()
         elapsed = now - self.start_time
 
         if elapsed < 1:
             return "", ""
 
-        # Current rate
         rate = self.processed_files / elapsed
 
-        # Rate display
         if rate >= 1000:
             rate_str = f" {rate / 1000:.1f}k/s"
         else:
             rate_str = f" {rate:.0f}/s"
 
-        # ETA calculation
         if rate > 0:
             eta_seconds = (self.total_files - self.processed_files) / rate
             eta_str = f" ETA {int(eta_seconds // 60)}:{int(eta_seconds % 60):02d}"
@@ -75,7 +68,6 @@ class ProgressReporter:
         if self.processed_files % 10 == 0 or self.processed_files == self.total_files:
             pct = int((self.processed_files / self.total_files) * 100)
 
-            # Progress bar
             bar_width = 20
             filled = int(bar_width * pct / 100)
 

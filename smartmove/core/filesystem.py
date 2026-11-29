@@ -7,9 +7,8 @@ Safety rules (never relaxed):
 - a source entry is deleted only after its destination is fully written,
   verified and committed, and the destination filesystem has been flushed to
   stable storage (syncfs, once per batch of entries);
-- an existing destination file is only replaced when the ConflictPolicy
-  allows it (and is backed up first with --backup, restored on failure); a
-  directory is never replaced at all;
+- an existing destination file is replaced only when the ConflictPolicy
+  allows it; a directory is never replaced;
 - anything that cannot be moved is left untouched and recorded in the report.
 """
 
@@ -46,10 +45,6 @@ from smartmove.core.transfer import (
 from smartmove.utils import DirectoryManager, ProgressReporter
 
 logger = logging.getLogger(__name__)
-
-# Kept for backwards compatibility with code importing these names
-_FS_NO_HARDLINKS = scanner.FS_NO_HARDLINKS
-_FS_SLOW_SCAN = scanner.FS_SLOW_SCAN
 
 # Sources are deleted in batches, after one syncfs of the destination. Bounds
 # how much is flushed at once and how many duplicates an interruption can leave.
@@ -125,15 +120,12 @@ class CrossFilesystemMover:
 
         logger.debug(
             f"Source mount point: {self.source_root}, Dest mount point: "
-            f"{self.dest_root}, scan mode: {self._scan_type()}"
+            f"{self.dest_root}, outside links: {self.outside_links}"
         )
 
     # ------------------------------------------------------------------
     # Setup and validation
     # ------------------------------------------------------------------
-
-    def _scan_type(self):
-        return f"outside-links={self.outside_links}"
 
     def _cleanup_temp_files(self):
         """Last attempt at removing temporaries left by a failed or interrupted
@@ -217,9 +209,7 @@ class CrossFilesystemMover:
             return
 
         self._scanned_devices.add(os.stat(self.source_root).st_dev)
-        self.hardlink_index.update(
-            scanner.run_find(self.source_root, False, self._scan_type())
-        )
+        self.hardlink_index.update(scanner.run_find(self.source_root))
         total = sum(len(paths) for paths in self.hardlink_index.values())
         logger.debug(
             f"Indexed {len(self.hardlink_index)} hardlink groups ({total} files)"
@@ -250,9 +240,7 @@ class CrossFilesystemMover:
         mount_point = self._find_mount_point(path)
         if self._filesystem_supports_scan(mount_point):
             logger.debug(f"Indexing nested filesystem {mount_point}")
-            self.hardlink_index.update(
-                scanner.run_find(mount_point, False, "nested-filesystem")
-            )
+            self.hardlink_index.update(scanner.run_find(mount_point))
 
     def find_hardlinks(self, file_path):
         """Return all verified paths sharing file_path's (device, inode)"""
@@ -314,7 +302,7 @@ class CrossFilesystemMover:
         return (parent.st_dev, parent.st_ino, path.name)
 
     def map_hardlink_destination(self, source_hardlink):
-        """Map hardlink destination path, handling cross-scope hardlinks"""
+        """Destination of a link of the file being moved"""
         try:
             rel_path = source_hardlink.relative_to(self.source_path)
             return self.dest_path / rel_path
@@ -324,7 +312,7 @@ class CrossFilesystemMover:
         planned = self.ledger.planned_destination(source_hardlink)
         if planned is not None:
             return planned
-        # Cross-scope: preserve original directory structure
+        # Outside link (LINK-05): same path relative to the filesystem root
         source_relative = source_hardlink.relative_to(self.source_root)
         return self.dest_root / source_relative
 
@@ -696,10 +684,7 @@ class CrossFilesystemMover:
 
     def move_directory(self):
         """Move directory structure with hardlink preservation and progress"""
-        logger.info(
-            f"Moving directory ({self._scan_type()} scan): "
-            f"{self.source_path} → {self.dest_path}"
-        )
+        logger.info(f"Moving directory: {self.source_path} → {self.dest_path}")
         total_files = (
             self._get_total_file_count() if self.show_progress and not self.quiet else 0
         )

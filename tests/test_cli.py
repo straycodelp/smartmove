@@ -21,7 +21,6 @@ from smartmove.utils import DirectoryManager
 
 
 class TestSmartMoveCLI(unittest.TestCase):
-    """Test CLI argument parsing and main function"""
 
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
@@ -33,7 +32,6 @@ class TestSmartMoveCLI(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_main_function_dry_run(self):
-        """Test main function with dry-run flag"""
 
         test_args = [
             "smartmove.py",
@@ -58,7 +56,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     mock_mover.assert_called_once()
 
     def test_main_function_verbose(self):
-        """Test main function with verbose flag"""
 
         test_args = [
             "smartmove.py",
@@ -83,7 +80,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     mock_mover.assert_called_once()
 
     def test_main_function_verbose_short_flag(self):
-        """Test main function with -v flag (short form for verbose)"""
 
         test_args = [
             "smartmove.py",
@@ -108,7 +104,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     mock_mover.assert_called_once()
 
     def test_main_function_debug_short_verbose(self):
-        """Test main function with debug flag and -v for verbose"""
 
         test_args = [
             "smartmove.py",
@@ -134,7 +129,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     mock_mover.assert_called_once()
 
     def test_main_function_debug_requires_verbose(self):
-        """Test that debug flag requires verbose flag"""
 
         test_args = [
             "smartmove.py",
@@ -163,7 +157,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                         self.assertEqual(kwargs["outside_links"], expected)
 
     def test_no_progress_flag_parsing(self):
-        """Test --no-progress flag is parsed correctly"""
 
         test_args = [
             "smartmove.py",
@@ -190,7 +183,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.assertFalse(call_args[1]["show_progress"])
 
     def test_main_function_parents(self):
-        """Test main function with parents flag"""
 
         test_args = [
             "smartmove.py",
@@ -217,7 +209,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.assertTrue(call_args[0][2])  # create_parents parameter
 
     def test_main_function_quiet(self):
-        """Test main function with quiet flag"""
 
         test_args = [
             "smartmove.py",
@@ -244,7 +235,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.assertTrue(call_args[0][4])  # quiet parameter
 
     def test_main_function_non_root_user(self):
-        """Test main function works without root privileges"""
 
         test_args = ["smartmove.py", str(self.source_file), str(self.dest_file)]
 
@@ -260,7 +250,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.assertEqual(e.code, 0)
 
     def test_main_function_move_failure(self):
-        """Test main function handles move failure"""
 
         test_args = ["smartmove.py", str(self.source_file), str(self.dest_file)]
 
@@ -309,7 +298,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                         self.assertIs(mock_mover.call_args.kwargs["force"], expected)
 
     def test_main_function_exception_handling(self):
-        """Test main function handles exceptions"""
 
         test_args = ["smartmove.py", str(self.source_file), str(self.dest_file)]
 
@@ -324,7 +312,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.assertEqual(context.exception.code, 1)
 
     def test_logging_level_verbose(self):
-        """Test logging level setting with verbose flag"""
 
         test_args = [
             "smartmove.py",
@@ -350,7 +337,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.assertEqual(logging.getLogger().level, logging.INFO)
 
     def test_logging_level_verbose_short_flag(self):
-        """Test logging level setting with -v flag"""
 
         test_args = [
             "smartmove.py",
@@ -376,7 +362,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.assertEqual(logging.getLogger().level, logging.INFO)
 
     def test_logging_level_debug_short_verbose(self):
-        """Test logging level setting with -v and --debug flags"""
 
         test_args = [
             "smartmove.py",
@@ -403,7 +388,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                     self.assertEqual(logging.getLogger().level, logging.DEBUG)
 
     def test_logging_level_debug(self):
-        """Test logging level setting with debug flag"""
 
         test_args = [
             "smartmove.py",
@@ -431,7 +415,6 @@ class TestSmartMoveCLI(unittest.TestCase):
 
     @pytest.mark.spec("OUT-02")
     def test_logging_level_default(self):
-        """Test default logging level"""
 
         test_args = ["smartmove.py", str(self.source_file), str(self.dest_file)]
 
@@ -465,7 +448,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                 self.assertEqual(logging.getLogger().level, logging.ERROR)
 
     def test_cross_filesystem_permission_validation(self):
-        """Test permission validation in CrossFilesystemMover"""
 
         # Test unreadable source
         with patch("os.access") as mock_access:
@@ -485,7 +467,6 @@ class TestSmartMoveCLI(unittest.TestCase):
             self.assertIn("Cannot read source", str(context.exception))
 
     def test_cross_filesystem_dest_permission_validation(self):
-        """Test destination permission validation"""
 
         # Test unwritable destination
         with patch("os.access") as mock_access:
@@ -509,7 +490,6 @@ class TestSmartMoveCLI(unittest.TestCase):
             self.assertIn("Cannot write to destination", str(context.exception))
 
     def test_cross_filesystem_space_validation_error(self):
-        """Test space validation error handling"""
 
         # Mock shutil.disk_usage to fail
         with patch("shutil.disk_usage", side_effect=OSError("Access denied")):
@@ -525,7 +505,6 @@ class TestSmartMoveCLI(unittest.TestCase):
             self.assertIn("Cannot check destination space", str(context.exception))
 
     def test_main_function_permission_error_message(self):
-        """Test that PermissionError from FileMover causes exit code 1"""
 
         test_args = ["smartmove.py", str(self.source_file), str(self.dest_file)]
 
@@ -540,7 +519,6 @@ class TestSmartMoveCLI(unittest.TestCase):
                 self.assertEqual(context.exception.code, 1)
 
     def test_version_flag(self):
-        """Test --version flag"""
 
         test_args = ["smartmove.py", "--version"]
 

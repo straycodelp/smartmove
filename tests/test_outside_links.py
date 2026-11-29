@@ -1,9 +1,8 @@
 """
-Outside links (LINK-04/05) and removed scan options (REMOVED-01/02).
+Outside links (LINK-04/05).
 
-Non-root tests use the default --outside-links=leave: in "move" mode outside
-links go under the root of the destination filesystem, which without loop
-devices would be "/" (the root-only tests in test_e2e_safety.py cover it).
+Only --outside-links=leave is tested here: "move" writes under the root of the
+destination filesystem, so it is tested on loop devices in test_e2e_safety.py.
 """
 
 import json
@@ -103,20 +102,6 @@ def test_links_in_another_source_go_with_it_without_scanning(cross_fs, monkeypat
     assert spy.calls == []
     assert (dst_base / "A" / "f").stat().st_ino == (dst_base / "B" / "g").stat().st_ino
     assert report.outside_links == []
-
-
-@pytest.mark.spec("REMOVED-01", "REMOVED-02", "EXIT-03")
-@pytest.mark.parametrize(
-    "option", ["--comprehensive", "--source-scope", "--no-hardlink-scan"]
-)
-def test_removed_options_are_usage_errors(tmp_path, option):
-    (tmp_path / "f").write_text("x")
-
-    result = run_cli(option, tmp_path / "f", tmp_path / "g")
-
-    assert result.returncode == 1
-    assert "removed" in result.stderr and "--outside-links" in result.stderr
-    assert (tmp_path / "f").exists() and not (tmp_path / "g").exists()
 
 
 @pytest.mark.spec("EXIT-03")

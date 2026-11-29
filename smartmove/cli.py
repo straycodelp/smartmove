@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""
-Cross-Filesystem File Mover with Hardlink Preservation
-
-Moves files/directories between filesystems while preserving hardlink relationships.
-Uses mv-like interface with automatic cross-filesystem detection.
-
-Usage:
-    sudo smv SOURCE DEST [options]
-    sudo smv "/mnt/ssd/movie" "/mnt/hdd/movie" --dry-run
-    sudo smv "/mnt/ssd/movie" "/mnt/hdd/movie" -p --outside-links=move
-"""
+"""smv command line: operands, options, summary or JSON report, exit status"""
 
 import argparse
 import json
@@ -25,7 +15,7 @@ from smartmove.core.filesystem import normalize_path
 from smartmove.core.ledger import RunLedger
 from smartmove.core.report import EXIT_FAILED, MoveReport
 
-# Configure logging (stderr; stdout is reserved for actions, summary or JSON)
+# Logging goes to stderr; stdout carries actions, the summary or the JSON report
 logging.basicConfig(
     level=logging.WARNING, format="%(asctime)s - %(levelname)s - %(message)s"
 )
@@ -33,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def package_version() -> str:
-    """Single source of truth: the installed package metadata (pyproject.toml)"""
+    """Version from the installed package metadata"""
     try:
         return metadata.version("smartmove")
     except metadata.PackageNotFoundError:
@@ -46,35 +36,6 @@ class SmvArgumentParser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
         self.exit(EXIT_FAILED, f"{self.prog}: error: {message}\n")
-
-
-REMOVED_OPTIONS = {
-    "--comprehensive": (
-        "hardlinks are identified per filesystem, so a scan across mounts can "
-        "never find more; use --outside-links=move to also move links outside "
-        "the sources"
-    ),
-    "--source-scope": (
-        "the default --outside-links=leave never scans and never touches links "
-        "outside the sources"
-    ),
-    "--no-hardlink-scan": (
-        "the default --outside-links=leave never scans and never touches links "
-        "outside the sources"
-    ),
-}
-
-
-class RemovedOption(argparse.Action):
-    """An option removed in 0.4.0: using it is a usage error that says why"""
-
-    removed = True
-    reasons: dict = {}
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        parser.error(
-            f"{option_string} was removed in 0.4.0: {self.reasons[option_string]}"
-        )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -155,11 +116,6 @@ def build_parser() -> argparse.ArgumentParser:
             "filesystem's root"
         ),
     )
-    for option, reason in REMOVED_OPTIONS.items():
-        parser.add_argument(
-            option, action=RemovedOption, nargs=0, help=argparse.SUPPRESS
-        )
-        RemovedOption.reasons[option] = reason
     overwrite = parser.add_mutually_exclusive_group()
     overwrite.add_argument(
         "-f",
