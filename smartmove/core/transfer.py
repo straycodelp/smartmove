@@ -52,21 +52,7 @@ def check_destination(dest: Path, force: bool, view=os) -> None:
 
     `view` provides stat/lstat; a dry run passes its virtual view (DRY-02).
     """
-    ancestor = dest.parent
-    while True:
-        try:
-            # One syscall in the common case (parent exists and is a directory)
-            ancestor_is_dir = stat.S_ISDIR(view.stat(ancestor).st_mode)
-            break
-        except (FileNotFoundError, NotADirectoryError):
-            if _lexists(view, ancestor) or ancestor.parent == ancestor:
-                ancestor_is_dir = False  # e.g. a dangling symlink, or a file
-                break
-            ancestor = ancestor.parent
-    if not ancestor_is_dir:
-        raise DestinationConflict(
-            ancestor, "Destination parent is not a directory", False
-        )
+    _check_nearest_ancestor(dest.parent, view)
     try:
         st = view.lstat(dest)
     except FileNotFoundError:
@@ -75,6 +61,22 @@ def check_destination(dest: Path, force: bool, view=os) -> None:
         raise DestinationConflict(dest, "Cannot replace a directory", False)
     if not force:
         raise DestinationConflict(dest, "Destination exists", True)
+
+
+def _check_nearest_ancestor(ancestor: Path, view) -> None:
+    """The nearest existing ancestor must be a directory (missing ones are
+    created later); one stat in the common case"""
+    while True:
+        try:
+            if stat.S_ISDIR(view.stat(ancestor).st_mode):
+                return
+            break
+        except (FileNotFoundError, NotADirectoryError):
+            # a dangling symlink or a file in the way, or nothing up to "/"
+            if _lexists(view, ancestor) or ancestor.parent == ancestor:
+                break
+            ancestor = ancestor.parent
+    raise DestinationConflict(ancestor, "Destination parent is not a directory", False)
 
 
 def _lexists(view, path) -> bool:
@@ -104,7 +106,7 @@ def sync_filesystem(path: Path) -> None:
     filesystem since the previous call, so a failed write is never mistaken
     for a durable copy.
     """
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    fd = os.open(path, os.O_RDONLY)
     try:
         if _libc_syncfs(fd) != 0:
             err = ctypes.get_errno()
@@ -114,9 +116,10 @@ def sync_filesystem(path: Path) -> None:
 
 
 def apply_ownership(path: Path, st: os.stat_result) -> None:
-    """chown without following symlinks; warn when not permitted"""
+    """Owner and group of st on path itself (never a symlink's target); warn
+    when not permitted"""
     try:
-        os.chown(path, st.st_uid, st.st_gid, follow_symlinks=False)
+        os.lchown(path, st.st_uid, st.st_gid)
     except PermissionError:
         hint = " - run with sudo for full preservation" if os.geteuid() != 0 else ""
         logger.warning(f"Could not preserve ownership for {path}{hint}")
@@ -209,7 +212,7 @@ def disk_digest(path: Path) -> bytes:
 def copy_symlink(source: Path, temp: Path, source_st: os.stat_result) -> None:
     os.symlink(os.readlink(source), temp)
     apply_ownership(temp, source_st)
-    _copy_times(temp, source_st, follow_symlinks=False)
+    _copy_times(temp, source_st)
 
 
 def copy_special(source: Path, temp: Path, source_st: os.stat_result) -> None:
@@ -225,15 +228,16 @@ def copy_special(source: Path, temp: Path, source_st: os.stat_result) -> None:
             ) from e
     apply_ownership(temp, source_st)
     os.chmod(temp, stat.S_IMODE(source_st.st_mode))
-    _copy_times(temp, source_st, follow_symlinks=False)
+    _copy_times(temp, source_st)
 
 
-def _copy_times(path: Path, st: os.stat_result, follow_symlinks: bool) -> None:
+def _copy_times(path: Path, st: os.stat_result) -> None:
+    """Access and modification time of st on path itself, never a symlink target"""
     try:
         os.utime(
             path,
             ns=(st.st_atime_ns, st.st_mtime_ns),
-            follow_symlinks=follow_symlinks,
+            follow_symlinks=False,  # pragma: no mutate (None is false as well)
         )
     except (NotImplementedError, OSError) as e:
         logger.debug(f"Could not preserve timestamps for {path}: {e}")
@@ -278,7 +282,7 @@ def take_backup(dest: Path, suffix: str, taken=None) -> Path:
         if (taken is not None and candidate in taken) or os.path.lexists(candidate):
             continue
         try:
-            os.link(dest, candidate, follow_symlinks=False)
+            _hardlink(dest, candidate)
         except FileExistsError:
             continue
         except PermissionError:
@@ -290,6 +294,15 @@ def take_backup(dest: Path, suffix: str, taken=None) -> Path:
         os.unlink(dest)
         return candidate
     raise DestinationConflict(dest, "No free backup name", False)
+
+
+def _hardlink(source: Path, dest: Path) -> None:
+    """link(2): a new name for source itself, also when source is a symlink"""
+    os.link(
+        source,
+        dest,
+        follow_symlinks=False,  # pragma: no mutate (link(2) never follows on Linux)
+    )
 
 
 RENAME_NOREPLACE = 1
@@ -316,13 +329,13 @@ def rename_noreplace(source: Path, dest: Path) -> None:
             raise FileExistsError(err, os.strerror(err), str(dest))
         if err not in _NOREPLACE_UNSUPPORTED:
             raise OSError(err, os.strerror(err), str(dest))
-    if os.path.isdir(source) and not os.path.islink(source):
+    if stat.S_ISDIR(os.lstat(source).st_mode):
         if os.path.lexists(dest):
             raise _exists_error(dest)
         os.rename(source, dest)  # rename(2) refuses to replace a non-empty dir
         return
     try:
-        os.link(source, dest, follow_symlinks=False)
+        _hardlink(source, dest)
     except FileExistsError:
         raise _exists_error(dest) from None
     except PermissionError:
@@ -345,7 +358,7 @@ def _place(temp: Path, final: Path, move: bool) -> None:
     if move:
         rename_noreplace(temp, final)
     else:
-        os.link(temp, final, follow_symlinks=False)
+        _hardlink(temp, final)
 
 
 def commit(
@@ -384,7 +397,7 @@ def commit(
         os.replace(temp, final)
         return Committed(final, replaced=True)
     staged = temp_path_in(final.parent)
-    os.link(temp, staged, follow_symlinks=False)
+    _hardlink(temp, staged)
     try:
         os.replace(staged, final)
     except BaseException:  # also an interrupt: never leave the staged link behind
@@ -467,8 +480,4 @@ def apply_directory_metadata(path: Path, st: os.stat_result) -> None:
         os.chmod(path, stat.S_IMODE(st.st_mode))
     except OSError as e:
         logger.warning(f"Could not preserve permissions for {path}: {e}")
-    _copy_times(path, st, follow_symlinks=True)
-
-
-def is_cross_device(error: OSError) -> bool:
-    return error.errno == errno.EXDEV
+    _copy_times(path, st)

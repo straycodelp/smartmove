@@ -248,7 +248,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
         source_file.write_text("test content")
         dest_file = self.dest_dir / "copied.txt"
         calls = []
-        real_chown, real_copystat = os.chown, shutil.copystat
+        real_chown, real_copystat = os.lchown, shutil.copystat
 
         def spy_chown(*args, **kwargs):
             calls.append("chown")
@@ -259,7 +259,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
             return real_copystat(*args, **kwargs)
 
         mover = self._real_mover(source_file, dest_file)
-        with patch("os.chown", side_effect=spy_chown):
+        with patch("os.lchown", side_effect=spy_chown):
             with patch("shutil.copystat", side_effect=spy_copystat):
                 self.assertTrue(mover.move_file())
 
@@ -485,7 +485,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
         dest_file.write_text("content")
         with patch("os.geteuid", return_value=euid):
             with patch(
-                "os.chown", side_effect=PermissionError("Operation not permitted")
+                "os.lchown", side_effect=PermissionError("Operation not permitted")
             ):
                 with self.assertLogs(level="WARNING") as log:
                     apply_ownership(dest_file, source_file.stat())

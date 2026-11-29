@@ -2,9 +2,12 @@
 
 import ctypes
 import errno
+import hashlib
 import logging
 import os
+import re
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -554,7 +557,7 @@ def test_ownership_warning_suggests_sudo_only_without_root(
     def refuse(*args, **kwargs):
         raise PermissionError(errno.EPERM, "Operation not permitted")
 
-    monkeypatch.setattr(transfer.os, "chown", refuse)
+    monkeypatch.setattr(transfer.os, "lchown", refuse)
     monkeypatch.setattr(transfer.os, "geteuid", lambda: euid)
     path = tmp_path / "f"
     path.write_text("x")
@@ -606,3 +609,139 @@ def test_device_node_is_recreated_or_refused_with_a_clear_error(tmp_path):
     assert stat.S_ISCHR(st.st_mode)
     assert st.st_rdev == source_st.st_rdev
     assert stat.S_IMODE(st.st_mode) == stat.S_IMODE(source_st.st_mode)
+
+
+# --- temporary names, hashing, metadata messages -----------------------------
+
+
+@pytest.mark.spec("SAFE-07")
+def test_temporary_names_are_short_and_recognisable(tmp_path):
+    name = transfer.temp_path_in(tmp_path).name
+    pattern = rf"{re.escape(transfer.TEMP_PREFIX)}{os.getpid()}-[0-9a-f]{{12}}\.tmp"
+    assert re.fullmatch(pattern, name), name
+    assert transfer.temp_path_in(tmp_path) != transfer.temp_path_in(tmp_path)
+
+
+class _ReadRecorder:
+    """A binary file whose read() sizes are recorded"""
+
+    def __init__(self, f, sizes):
+        self._f, self._sizes = f, sizes
+
+    def read(self, size=-1):
+        self._sizes.append(size)
+        return self._f.read(size)
+
+    def fileno(self):
+        return self._f.fileno()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._f.close()
+
+
+@pytest.fixture
+def recorded_reads(monkeypatch):
+    """Sizes of every read() through open() in transfer, with 4-byte chunks"""
+    sizes = []
+    monkeypatch.setattr(transfer, "HASH_CHUNK", 4)
+    monkeypatch.setattr(
+        transfer,
+        "open",
+        lambda *a, **k: _ReadRecorder(open(*a, **k), sizes),
+        raising=False,
+    )
+    return sizes
+
+
+@pytest.mark.spec("VERIFY-01")
+def test_hashing_copy_reads_in_bounded_chunks(tmp_path, recorded_reads):
+    """A file larger than memory must never be read in one piece"""
+    src, temp = tmp_path / "src", tmp_path / "temp"
+    data = b"0123456789"
+    src.write_bytes(data)
+
+    digest = transfer.copy_regular_hashing(src, temp, os.lstat(src))
+
+    assert recorded_reads == [4, 4, 4, 4]  # 4 + 4 + 2 + end of file
+    assert temp.read_bytes() == data
+    assert digest == hashlib.blake2b(data, digest_size=32).digest()
+
+
+@pytest.mark.spec("VERIFY-01")
+def test_disk_digest_drops_the_cache_and_reads_in_bounded_chunks(
+    tmp_path, monkeypatch, recorded_reads
+):
+    path = tmp_path / "f"
+    data = b"0123456789"
+    path.write_bytes(data)
+    advice = []
+    monkeypatch.setattr(
+        transfer.os, "posix_fadvise", lambda *args: advice.append(args), raising=False
+    )
+
+    digest = transfer.disk_digest(path)
+
+    assert len(advice) == 1
+    fd, offset, length, flag = advice[0]
+    assert (offset, length, flag) == (0, 0, os.POSIX_FADV_DONTNEED)  # whole file
+    assert isinstance(fd, int)
+    assert recorded_reads == [4, 4, 4, 4]
+    assert digest == hashlib.blake2b(data, digest_size=32).digest()
+
+
+@pytest.mark.spec("ENTRY-02", "SAFE-01")
+def test_device_node_is_created_private_with_the_source_numbers(tmp_path, monkeypatch):
+    """Checked without root: mknod(2) is replaced by a recorder"""
+    source_st = os.lstat("/dev/null")
+    temp = tmp_path / ".temp"
+    calls = []
+
+    def fake_mknod(path, mode, device):
+        calls.append((path, mode, device))
+        Path(path).write_text("")
+
+    monkeypatch.setattr(transfer.os, "mknod", fake_mknod)
+
+    copy_special("/dev/null", temp, source_st)
+
+    assert calls == [(temp, stat.S_IFCHR | 0o600, source_st.st_rdev)]
+    assert stat.S_IMODE(os.lstat(temp).st_mode) == stat.S_IMODE(source_st.st_mode)
+
+
+@pytest.mark.spec("META-03")
+def test_timestamps_that_cannot_be_set_are_logged(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "f"
+    path.write_text("x")
+
+    def refuse(*args, **kwargs):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(transfer.os, "utime", refuse)
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
+        transfer._copy_times(path, os.lstat(path))
+
+    assert caplog.messages == [
+        f"Could not preserve timestamps for {path}: [Errno 1] Operation not permitted"
+    ]
+
+
+@pytest.mark.spec("META-02")
+def test_directory_permissions_that_cannot_be_set_are_a_warning(
+    tmp_path, monkeypatch, caplog
+):
+    path = tmp_path / "d"
+    path.mkdir()
+
+    def refuse(*args, **kwargs):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(transfer.os, "chmod", refuse)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        transfer.apply_directory_metadata(path, os.lstat(path))
+
+    assert caplog.messages == [
+        f"Could not preserve permissions for {path}: [Errno 1] Operation not permitted"
+    ]
