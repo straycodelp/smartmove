@@ -866,3 +866,91 @@ def test_verbose_real_run_reports_skips_as_skipped(cross_fs, capsys):
     capsys.readouterr()
     mover.move_file()
     assert _transcript(capsys, mover) == [f"Skipped: {dst_base / 'f'}"]
+
+
+# --- filesystem index with --outside-links=move (LINK-05, ENV-02) ----------
+
+
+def _outside_link_tree(src_base, names):
+    """Files in src_base/tree, each with a second link in src_base/outside"""
+    src = src_base / "tree"
+    _tree(src, {name: name for name in names})
+    (src_base / "outside").mkdir()
+    for name in names:
+        os.link(src / name, src_base / "outside" / name)
+    return src
+
+
+@pytest.mark.spec("LINK-05")
+def test_a_filesystem_is_indexed_once(cross_fs, monkeypatch):
+    src_base, dst_base = cross_fs
+    src = _outside_link_tree(src_base, ["a", "b"])
+    mover = _mover(src, dst_base / "tree", dry_run=True, outside_links="move")
+    finds = []
+    real_find = fs_module.scanner.run_find
+
+    def spy(root):
+        finds.append(root)
+        return real_find(root)
+
+    monkeypatch.setattr(fs_module.scanner, "run_find", spy)
+    mover.move_directory()
+
+    assert finds == [mover.source_root]
+    assert mover.report.entries_moved == 4
+
+
+@pytest.mark.spec("LINK-05", "ENV-02")
+def test_a_source_filesystem_without_hardlinks_is_never_scanned(cross_fs, monkeypatch):
+    src_base, dst_base = cross_fs
+    src = _outside_link_tree(src_base, ["a"])
+    mover = _mover(src, dst_base / "tree", dry_run=True, outside_links="move")
+    root = mover.source_root
+    monkeypatch.setattr(
+        fs_module.scanner,
+        "detect_filesystem_type",
+        lambda path: "vfat" if path == root else "ext4",
+    )
+
+    def no_scan(path):
+        pytest.fail("a filesystem without hardlinks needs no scan")
+
+    monkeypatch.setattr(fs_module.scanner, "run_find", no_scan)
+    mover.move_directory()
+
+
+@pytest.mark.spec("LINK-05")
+def test_a_slow_filesystem_is_scanned_with_a_warning(cross_fs, monkeypatch, caplog):
+    src_base, dst_base = cross_fs
+    src = _outside_link_tree(src_base, ["a"])
+    mover = _mover(src, dst_base / "tree", dry_run=True, outside_links="move")
+    root = mover.source_root
+    monkeypatch.setattr(
+        fs_module.scanner,
+        "detect_filesystem_type",
+        lambda path: "ntfs" if path == root else "ext4",
+    )
+    monkeypatch.setattr(fs_module.scanner, "run_find", lambda path: {})
+    with caplog.at_level(logging.WARNING):
+        mover.move_directory()
+
+    assert caplog.messages == [
+        "Source filesystem (ntfs) supports hardlinks but full-mount scan may be "
+        "very slow; --outside-links=leave (the default) needs no scan."
+    ]
+
+
+# --- emptied source directories (ENTRY-05) ----------------------------------
+
+
+@pytest.mark.spec("ENTRY-05", "CONFL-02")
+def test_a_source_directory_merged_into_an_existing_one_is_removed(cross_fs):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"sub/f": "x"})
+    (dst / "sub").mkdir(parents=True)
+
+    assert _mover(src, dst).move_directory()
+
+    assert (dst / "sub" / "f").read_text() == "x"
+    assert not src.exists()

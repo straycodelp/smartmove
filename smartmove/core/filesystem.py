@@ -74,8 +74,10 @@ class CrossFilesystemMover:
         dest_path,
         *,
         dry_run=False,
+        # pragma: no mutate start (output defaults; FileMover always passes both)
         quiet=False,
         show_progress=True,
+        # pragma: no mutate end
         outside_links="leave",
         report=None,
         policy=None,
@@ -132,7 +134,9 @@ class CrossFilesystemMover:
 
     def _validate_permissions(self):
         """Check read/write permissions before operation"""
+        # pragma: no mutate start (follow_symlinks=None is false as well)
         if not os.access(self.source_path, os.R_OK, follow_symlinks=False):
+            # pragma: no mutate end
             raise PermissionError(f"Cannot read source: {self.source_path}")
 
         dest_check = self.dest_path.parent
@@ -238,7 +242,9 @@ class CrossFilesystemMover:
         if len(candidates) < st.st_nlink and self.outside_links == "move":
             # Links outside every source: only a filesystem scan finds them
             self._ensure_device_indexed(file_path, st)
+            # pragma: no mutate start (the index also holds the inside links)
             candidates += self.hardlink_index.get(key, [])
+            # pragma: no mutate end
         verified = [file_path]
         dirents = {self._dirent_identity(file_path)}
         for candidate in candidates:
@@ -640,8 +646,7 @@ class CrossFilesystemMover:
             self._cleanup_temp_files()
             # Flushed (and possibly rolled back) first: a read-only directory
             # mode must not block removing a bad copy
-            if not self.dry_run:
-                self._apply_directory_metadata()
+            self._apply_directory_metadata()
         return self.report.ok
 
     # ------------------------------------------------------------------
@@ -665,8 +670,7 @@ class CrossFilesystemMover:
             self._cleanup_temp_files()
             # After the flush (a read-only mode must not block a rollback), and
             # also on interruption (created directories must not stay 0700)
-            if not self.dry_run:
-                self._apply_directory_metadata()
+            self._apply_directory_metadata()
 
         if not self.dry_run:
             self._remove_empty_dirs()
@@ -723,7 +727,6 @@ class CrossFilesystemMover:
 
         if self.dry_run:
             self._print_action(f"Would create directory: {dest_dir}")
-            self._dirs_ok.add(source_dir)
             self.ledger.record(dest_dir, source=source_dir)
             self.ledger.record_tree(dest_dir)
             self.report.directories_created += 1
