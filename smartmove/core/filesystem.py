@@ -77,7 +77,6 @@ class CrossFilesystemMover:
         dir_manager=None,
         show_progress=True,
         outside_links="leave",
-        force=False,
         report=None,
         policy=None,
         verify=False,
@@ -92,8 +91,7 @@ class CrossFilesystemMover:
             raise ValueError(f"Invalid outside_links mode: {outside_links!r}")
         self.outside_links = outside_links
         self.show_progress = show_progress
-        self.policy = policy if policy is not None else ConflictPolicy(force=force)
-        self.force = self.policy.force
+        self.policy = policy if policy is not None else ConflictPolicy()
         self.verify = verify
         self.ledger = ledger if ledger is not None else RunLedger(dry_run=dry_run)
         self.report = report if report is not None else MoveReport()
@@ -171,7 +169,7 @@ class CrossFilesystemMover:
             dest_free = shutil.disk_usage(self.dest_root).free
         except OSError as e:
             raise RuntimeError(f"Cannot check destination space: {e}")
-        if source_size > dest_free * 0.9:  # 10% buffer
+        if source_size * 11 > dest_free * 10:  # SAFE-09: free >= data + 10%
             raise ValueError(
                 f"Insufficient space: need {source_size:,} bytes, "
                 f"have {dest_free:,} available"
@@ -627,10 +625,8 @@ class CrossFilesystemMover:
     def _remove_sources(self, pairs):
         """Delete sources of a flushed group; returns how many were removed"""
         removed = 0
-        first_dest = pairs[0][1]
         for index, (source, dest) in enumerate(pairs):
-            verb = "Created" if index == 0 else "Linked"
-            self._print_action(f"✓ {verb}: {dest if index else first_dest}")
+            self._print_action(f"✓ {'Linked' if index else 'Created'}: {dest}")
             try:
                 os.unlink(source)
             except OSError as e:

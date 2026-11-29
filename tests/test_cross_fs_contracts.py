@@ -1,0 +1,572 @@
+"""Contracts of cross-filesystem moves: report entries, batches, space,
+durability per filesystem, directory privacy and the -v transcript."""
+
+from __future__ import annotations
+
+import errno
+import logging
+import os
+import re
+import socket
+import stat
+
+import pytest
+
+from smartmove.core import filesystem as fs_module
+from smartmove.core.filesystem import CrossFilesystemMover
+from smartmove.core.ledger import RunLedger
+from smartmove.core.policy import ConflictPolicy
+
+EIO = OSError(errno.EIO, "I/O error")
+
+
+def _mover(src, dst, **kwargs):
+    kwargs.setdefault("quiet", True)
+    kwargs.setdefault("show_progress", False)
+    return CrossFilesystemMover(src, dst, **kwargs)
+
+
+def _tree(root, files):
+    """files: {relative path: content}"""
+    for rel, content in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+
+@pytest.fixture
+def tree(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a": "A", "sub/b": "B"})
+    return src, dst_base / "tree"
+
+
+# --- free space (SAFE-09) ---------------------------------------------------
+
+
+@pytest.mark.spec("SAFE-09")
+@pytest.mark.parametrize("free, accepted", [(110, True), (109, False)])
+def test_free_space_must_exceed_the_data_by_ten_percent(
+    cross_fs, monkeypatch, free, accepted
+):
+    src_base, dst_base = cross_fs
+    (src_base / "f").write_bytes(b"x" * 100)
+    monkeypatch.setattr(
+        fs_module.shutil,
+        "disk_usage",
+        lambda path: type("Usage", (), {"free": free})(),
+    )
+    if accepted:
+        _mover(src_base / "f", dst_base / "f")
+        return
+    with pytest.raises(ValueError) as exc:
+        _mover(src_base / "f", dst_base / "f")
+    assert (
+        str(exc.value) == f"Insufficient space: need 100 bytes, have {free} available"
+    )
+
+
+# --- batches (SAFE-03) ------------------------------------------------------
+
+
+def _flushes(src_base, dst_base, monkeypatch, count, size):
+    """Number of source files still present at each syncfs of the move"""
+    src = src_base / "batch"
+    _tree(src, {f"f{i:02d}": "x" * size for i in range(count)})
+    remaining = []
+    real_sync = fs_module.sync_filesystem
+
+    def spy(directory):
+        remaining.append(sum(1 for _ in src.iterdir()))
+        real_sync(directory)
+
+    monkeypatch.setattr(fs_module, "sync_filesystem", spy)
+    mover = _mover(src, dst_base / "batch")
+    assert mover.move_directory()
+    assert not src.exists()
+    return remaining
+
+
+@pytest.mark.spec("SAFE-03")
+def test_a_batch_is_flushed_when_it_reaches_the_entry_limit(cross_fs, monkeypatch):
+    monkeypatch.setattr(fs_module, "SYNC_BATCH_MAX_ENTRIES", 2)
+    assert _flushes(*cross_fs, monkeypatch, count=5, size=0) == [5, 3, 1]
+
+
+@pytest.mark.spec("SAFE-03")
+def test_a_batch_is_flushed_when_it_reaches_the_byte_limit(cross_fs, monkeypatch):
+    monkeypatch.setattr(fs_module, "SYNC_BATCH_MAX_BYTES", 10)
+    assert _flushes(*cross_fs, monkeypatch, count=5, size=5) == [5, 3, 1]
+
+
+@pytest.mark.spec("SAFE-03")
+def test_the_byte_count_restarts_after_each_flush(cross_fs, monkeypatch):
+    monkeypatch.setattr(fs_module, "SYNC_BATCH_MAX_BYTES", 10)
+    # 3 + 3 + 3 + 3 = 12 >= 10, twice; nothing left for a third flush
+    assert _flushes(*cross_fs, monkeypatch, count=8, size=3) == [8, 4]
+
+
+@pytest.mark.spec("SAFE-03")
+def test_every_destination_filesystem_of_a_batch_is_flushed(cross_fs, tmp_path):
+    src_base, dst_base = cross_fs
+    on_a = dst_base / "a" / "f"
+    on_b = src_base / "b" / "f"  # cross_fs: another filesystem
+    also_on_a = dst_base / "c" / "g"
+    for path in (on_a, on_b, also_on_a):
+        path.parent.mkdir(parents=True)
+    batch = [
+        ([(tmp_path / "s1", on_a), (tmp_path / "s2", on_b)],),
+        ([(tmp_path / "s3", also_on_a)],),
+    ]
+
+    targets = CrossFilesystemMover._sync_targets(batch)
+
+    devices = sorted(os.stat(t).st_dev for t in targets)
+    assert len(targets) == 2
+    assert devices == sorted({os.stat(on_a.parent).st_dev, os.stat(on_b.parent).st_dev})
+
+
+# --- report entries: what failed or was skipped, and why --------------------
+
+
+def _failed(mover):
+    return [(path, reason) for path, reason in mover.report.failed]
+
+
+@pytest.mark.spec("ENTRY-03")
+def test_a_socket_fails_and_stays(cross_fs):
+    src_base, dst_base = cross_fs
+    path = src_base / "sock"
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(path))
+    try:
+        mover = _mover(path, dst_base / "sock")
+        mover.move_file()
+    finally:
+        server.close()
+    assert _failed(mover) == [(path, "Unsupported file type (socket), left in place")]
+    assert path.exists()
+
+
+@pytest.mark.spec("SAFE-05")
+def test_a_failed_copy_names_the_source(tree, monkeypatch):
+    src, dst = tree
+
+    def fail(*args):
+        raise EIO
+
+    monkeypatch.setattr(fs_module, "copy_regular", fail)
+    mover = _mover(src / "a", dst / "a")
+    mover.move_file()
+
+    assert _failed(mover) == [
+        (src / "a", "Copy failed, source kept: [Errno 5] I/O error")
+    ]
+    assert (src / "a").read_text() == "A" and not (dst / "a").exists()
+
+
+@pytest.mark.spec("SAFE-03", "SAFE-05")
+def test_a_failed_flush_keeps_the_sources_and_says_so(tree, monkeypatch):
+    src, dst = tree
+
+    def fail(directory):
+        raise EIO
+
+    monkeypatch.setattr(fs_module, "sync_filesystem", fail)
+    mover = _mover(src / "a", dst.parent / "a")
+    mover.move_file()
+
+    assert _failed(mover) == [
+        (
+            src / "a",
+            "Not moved, destination flush failed ([Errno 5] I/O error); "
+            "source kept, destination rolled back",
+        )
+    ]
+    assert (src / "a").exists() and not (dst.parent / "a").exists()
+
+
+@pytest.mark.spec("SAFE-04")
+def test_a_source_changed_after_its_copy_is_kept_and_reported(tree, monkeypatch):
+    src, dst = tree
+    real_sync = fs_module.sync_filesystem
+
+    def change_then_sync(directory):
+        with open(src / "a", "a") as f:
+            f.write("more")
+        real_sync(directory)
+
+    monkeypatch.setattr(fs_module, "sync_filesystem", change_then_sync)
+    mover = _mover(src / "a", dst.parent / "a")
+    mover.move_file()
+
+    assert _failed(mover) == [
+        (
+            src / "a",
+            "Not moved, the source changed after it was copied; "
+            "source kept, destination rolled back",
+        )
+    ]
+
+
+@pytest.mark.spec("VERIFY-01")
+def test_a_copy_that_differs_on_disk_is_reported(tree, monkeypatch):
+    src, dst = tree
+    monkeypatch.setattr(fs_module, "disk_digest", lambda path: b"different")
+    mover = _mover(src / "a", dst.parent / "a", verify=True)
+    mover.move_file()
+
+    assert _failed(mover) == [
+        (
+            src / "a",
+            "Not moved, verification failed: the copy on disk differs; "
+            "source kept, destination rolled back",
+        )
+    ]
+
+
+@pytest.mark.spec("VERIFY-01")
+def test_a_copy_that_cannot_be_read_back_is_not_verified(tree, monkeypatch, caplog):
+    src, dst = tree
+
+    def unreadable(path):
+        raise EIO
+
+    monkeypatch.setattr(fs_module, "disk_digest", unreadable)
+    mover = _mover(src / "a", dst.parent / "a", verify=True)
+    with caplog.at_level(logging.ERROR):
+        mover.move_file()
+
+    assert (src / "a").exists()
+    assert mover.report.verified_files == 0
+    assert (
+        f"Cannot read back {dst.parent / 'a'} for verification: [Errno 5] I/O error"
+        in caplog.text
+    )
+
+
+@pytest.mark.spec("SAFE-05")
+def test_a_rollback_that_fails_is_reported(tree, monkeypatch):
+    src, dst = tree
+
+    def fail(directory):
+        raise EIO
+
+    monkeypatch.setattr(fs_module, "sync_filesystem", fail)
+    monkeypatch.setattr(fs_module, "undo_commit", lambda committed: False)
+    mover = _mover(src / "a", dst.parent / "a")
+    mover.move_file()
+
+    ((path, reason),) = _failed(mover)
+    assert path == src / "a"
+    assert reason.endswith(
+        "source kept, destination could NOT be fully rolled back (see errors above)"
+    )
+
+
+@pytest.mark.spec("SAFE-06")
+def test_a_source_that_cannot_be_removed_does_not_stop_the_group(cross_fs, monkeypatch):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a": "A"})
+    os.link(src / "a", src / "b")
+    real_unlink = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if str(path) == str(src / "a"):
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(fs_module.os, "unlink", unlink)
+    mover = _mover(src, dst_base / "tree")
+    mover.move_directory()
+
+    assert _failed(mover) == [
+        (
+            src / "a",
+            "Copied but source could not be removed: [Errno 13] Permission denied",
+        )
+    ]
+    assert not (src / "b").exists() and (src / "a").exists()
+    assert mover.report.entries_moved == 1
+
+
+@pytest.mark.spec("ENTRY-04")
+def test_an_unreadable_directory_is_reported_by_path(cross_fs):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every directory")
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"locked/f": "x", "ok": "y"})
+    os.chmod(src / "locked", 0)
+    try:
+        mover = _mover(src, dst_base / "tree")
+        mover.move_directory()
+    finally:
+        os.chmod(src / "locked", 0o755)
+
+    assert (
+        src / "locked",
+        "Cannot read directory, its contents were left in place: Permission denied",
+    ) in _failed(mover)
+
+
+@pytest.mark.spec("ENTRY-04")
+def test_a_destination_directory_that_cannot_be_created_is_reported(tree, monkeypatch):
+    src, dst = tree
+    real_mkdir = os.mkdir
+
+    def mkdir(path, *args, **kwargs):
+        if str(path) == str(dst / "sub"):
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(fs_module.os, "mkdir", mkdir)
+    mover = _mover(src, dst)
+    mover.move_directory()
+
+    assert _failed(mover) == [
+        (
+            src / "sub",
+            "Cannot create destination directory: [Errno 13] Permission denied",
+        )
+    ]
+    assert (src / "sub" / "b").exists()
+
+
+@pytest.mark.spec("META-02")
+def test_directory_metadata_that_cannot_be_applied_is_reported(tree, monkeypatch):
+    src, dst = tree
+
+    def fail(path, st):
+        raise EIO
+
+    monkeypatch.setattr(fs_module, "apply_directory_metadata", fail)
+    mover = _mover(src, dst)
+    mover.move_directory()
+
+    assert sorted(_failed(mover)) == sorted(
+        [
+            (dst, "Could not apply directory metadata: [Errno 5] I/O error"),
+            (dst / "sub", "Could not apply directory metadata: [Errno 5] I/O error"),
+        ]
+    )
+
+
+@pytest.mark.spec("META-02", "EXIT-04")
+def test_an_interruption_while_applying_metadata_finishes_every_directory(
+    tree, monkeypatch
+):
+    src, dst = tree
+    real_apply = fs_module.apply_directory_metadata
+    applied, interrupted = [], []
+
+    def interrupt_once(path, st):
+        if not interrupted:
+            interrupted.append(path)
+            raise KeyboardInterrupt
+        applied.append(path)
+        real_apply(path, st)
+
+    monkeypatch.setattr(fs_module, "apply_directory_metadata", interrupt_once)
+    mover = _mover(src, dst)
+    with pytest.raises(KeyboardInterrupt):
+        mover.move_directory()
+
+    assert sorted(applied) == sorted([dst, dst / "sub"])  # retried, and the rest
+    assert stat.S_IMODE(os.stat(dst / "sub").st_mode) != 0o700
+    assert stat.S_IMODE(os.stat(dst).st_mode) != 0o700
+
+
+@pytest.mark.spec("SAFE-07")
+def test_a_temporary_file_that_cannot_be_removed_is_a_failure(tree, monkeypatch):
+    src, dst = tree
+    monkeypatch.setattr(fs_module, "remove_quietly", lambda path: False)
+    mover = _mover(src / "a", dst.parent / "a")
+    mover.move_file()
+
+    temps = [
+        p
+        for p, reason in _failed(mover)
+        if reason == "Temporary file could not be removed"
+    ]
+    assert len(temps) == 1 and temps[0].parent == dst.parent
+
+
+@pytest.mark.spec("SAFE-07")
+def test_no_temporary_file_stays_tracked_after_a_move(tree):
+    src, dst = tree
+    mover = _mover(src, dst)
+    assert mover.move_directory()
+    assert mover.temp_files == set()
+
+
+# --- conflicts of a hardlink group (CONFL-01, CONFL-09) ---------------------
+
+
+@pytest.mark.spec("CONFL-01", "LINK-02")
+def test_every_conflict_of_a_group_is_reported(cross_fs):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"a": "A"})
+    os.link(src / "a", src / "b")
+    (dst / "a").mkdir(parents=True)
+    (dst / "b").mkdir()
+
+    mover = _mover(src, dst)
+    mover.move_directory()
+
+    assert sorted(mover.report.skipped) == [
+        (dst / "a", "Cannot replace a directory"),
+        (dst / "b", "Cannot replace a directory"),
+    ]
+    assert (src / "a").exists() and (src / "b").exists()
+
+
+@pytest.mark.spec("CONFL-09")
+def test_an_entry_created_by_this_run_is_never_replaced(cross_fs, caplog):
+    src_base, dst_base = cross_fs
+    (src_base / "f").write_text("new")
+    (dst_base / "f").write_text("moved earlier in this run")
+    ledger = RunLedger(dry_run=False)
+    ledger.record(dst_base / "f")
+
+    mover = _mover(
+        src_base / "f", dst_base / "f", ledger=ledger, policy=ConflictPolicy(force=True)
+    )
+    with caplog.at_level(logging.WARNING):
+        mover.move_file()
+
+    reason = "Would overwrite an entry created earlier in this run"
+    assert mover.report.skipped == [(dst_base / "f", reason)]
+    assert caplog.messages == [f"{reason}, skipped: {dst_base / 'f'}"]  # not forceable
+    assert (dst_base / "f").read_text() == "moved earlier in this run"
+
+
+@pytest.mark.spec("CONFL-01")
+def test_a_file_where_a_directory_goes_is_reported(tree):
+    src, dst = tree
+    dst.mkdir(parents=True)
+    (dst / "sub").write_text("a file")
+
+    mover = _mover(src, dst)
+    mover.move_directory()
+
+    assert mover.report.skipped == [
+        (dst / "sub", "Cannot replace a non-directory with a directory")
+    ]
+    assert (src / "sub" / "b").exists()
+
+
+# --- counters (OUT-04, DRY-02) ----------------------------------------------
+
+
+@pytest.mark.spec("OUT-04", "DRY-02")
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_every_created_directory_is_counted(cross_fs, dry_run):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a/b/c/f": "x", "d/g": "y"})
+    mover = _mover(src, dst_base / "tree", dry_run=dry_run)
+    mover.move_directory()
+    assert mover.report.directories_created == 5  # tree, a, a/b, a/b/c, d
+
+
+@pytest.mark.spec("CONFL-05", "DRY-02")
+def test_a_dry_run_counts_every_planned_backup(cross_fs):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"a": "new", "b": "new"})
+    _tree(dst, {"a": "old", "b": "old"})
+    mover = _mover(src, dst, dry_run=True, policy=ConflictPolicy(backup=True))
+    mover.move_directory()
+    assert mover.report.backups_created == 2
+
+
+# --- directory privacy while moving (SAFE-01) -------------------------------
+
+
+@pytest.mark.spec("SAFE-01", "META-02")
+def test_created_directories_are_private_until_the_end(cross_fs, monkeypatch):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"one/f": "x", "two/g": "y"})
+    os.link(src / "one" / "f", src / "two" / "f-link")  # second link: _mirror_parents
+    for d in (src, src / "one", src / "two"):
+        os.chmod(d, 0o755)
+    modes = []
+    real_commit = fs_module.commit
+
+    def spy(temp, final, *args, **kwargs):
+        modes.append(stat.S_IMODE(os.stat(final.parent).st_mode))
+        return real_commit(temp, final, *args, **kwargs)
+
+    monkeypatch.setattr(fs_module, "commit", spy)
+    old_umask = os.umask(0o022)
+    try:
+        assert _mover(src, dst).move_directory()
+    finally:
+        os.umask(old_umask)
+
+    assert modes and all(mode == 0o700 for mode in modes), modes
+    assert stat.S_IMODE(os.stat(dst / "two").st_mode) == 0o755
+
+
+# --- the -v transcript (OUT-02) ---------------------------------------------
+
+TIMESTAMP = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} - "
+
+
+def _transcript(capsys, mover):
+    lines = capsys.readouterr().out.splitlines()
+    for line in lines:
+        assert re.match(TIMESTAMP, line), line
+    return [re.sub(TIMESTAMP, "", line) for line in lines]
+
+
+@pytest.mark.spec("OUT-02")
+def test_verbose_transcript_of_a_move(cross_fs, capsys):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"a": "A"})
+    os.link(src / "a", src / "b")
+    mover = _mover(src, dst, quiet=False)
+    capsys.readouterr()
+    assert mover.move_directory()
+
+    lines = _transcript(capsys, mover)
+    first = "a" if lines[0] == f"✓ Created: {dst / 'a'}" else "b"
+    second = "b" if first == "a" else "a"
+    assert lines == [
+        f"✓ Created: {dst / first}",
+        f"✓ Removed: {src / first}",
+        f"✓ Linked: {dst / second}",
+        f"✓ Removed: {src / second}",
+        f"✓ Removed empty directory: {src}",
+    ]
+
+
+@pytest.mark.spec("OUT-02", "DRY-01")
+def test_verbose_transcript_of_a_dry_run(cross_fs, capsys):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"a": "A", "sub/c": "C"})
+    os.link(src / "a", src / "b")
+    _tree(dst, {"sub/c": "existing"})
+    mover = _mover(src, dst, quiet=False, dry_run=True)
+    capsys.readouterr()
+    mover.move_directory()
+
+    lines = _transcript(capsys, mover)
+    created = [line for line in lines if line.startswith("Would create: ")]
+    linked = [line for line in lines if line.startswith("Would link: ")]
+    assert len(created) == 1 and len(linked) == 1
+    assert {created[0][len("Would create: ") :], linked[0][len("Would link: ") :]} == {
+        str(dst / "a"),
+        str(dst / "b"),
+    }
+    assert f"Would remove: {src / 'a'}" in lines
+    assert f"Would remove: {src / 'b'}" in lines
+    assert f"Would skip: {dst / 'sub' / 'c'}" in lines
+    assert not any(line.startswith(("✓", "Skipped")) for line in lines)
