@@ -49,6 +49,9 @@ may change behaviour.
 - Hardlinked data was counted once per link in the free-space check.
 - The hardlink scan failed on any unreadable directory of the filesystem;
   unreadable directories are now skipped with a warning.
+- Under sudo, `-p` gave only the deepest created directory to the invoking
+  user; its new parents stayed owned by root. Without sudo, created directories
+  lost the group of a setgid parent.
 
 ## [0.3.0] - 2026-06-07
 

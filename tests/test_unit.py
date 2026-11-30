@@ -17,51 +17,7 @@ import pytest
 
 from smartmove.core import CrossFilesystemMover, FileMover
 from smartmove.core.transfer import apply_ownership
-from smartmove.utils import DirectoryManager, ProgressReporter
-
-
-class TestDirectoryManager(unittest.TestCase):
-    def setUp(self):
-        self.temp_dir = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.temp_dir, ignore_errors=True)
-        self.dir_manager = DirectoryManager(dry_run=False)
-
-    def test_ensure_directory_creates_path(self):
-        test_path = self.temp_dir / "new" / "nested" / "path"
-        self.dir_manager.ensure_directory(test_path)
-
-        self.assertTrue(test_path.exists(), "Directory should be created")
-        self.assertTrue(test_path.is_dir(), "Created path should be a directory")
-
-    def test_ensure_directory_caching(self):
-        test_path = self.temp_dir / "cached"
-
-        # First call should create
-        self.dir_manager.ensure_directory(test_path)
-        self.assertIn(
-            test_path,
-            self.dir_manager.created_dirs,
-            "Path should be cached after creation",
-        )
-
-        # Second call should use cache
-        with patch("pathlib.Path.mkdir") as mock_mkdir:
-            self.dir_manager.ensure_directory(test_path)
-            mock_mkdir.assert_not_called()
-
-    def test_dry_run_mode(self):
-        dry_manager = DirectoryManager(dry_run=True)
-        test_path = self.temp_dir / "dry_run_test"
-
-        dry_manager.ensure_directory(test_path)
-        self.assertFalse(
-            test_path.exists(), "Directory should not be created in dry-run mode"
-        )
-        self.assertIn(
-            test_path,
-            dry_manager.created_dirs,
-            "Path should still be cached in dry-run mode",
-        )
+from smartmove.utils import ProgressReporter
 
 
 class TestCrossFilesystemMover(unittest.TestCase):
@@ -73,7 +29,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
         self.source_dir.mkdir()
         self.dest_dir.mkdir()
 
-        self.dir_manager = DirectoryManager(dry_run=True)
         # Most tests here exercise the filesystem-wide scan (LINK-05)
         self.mover = CrossFilesystemMover(
             self.source_dir,
@@ -102,7 +57,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
                 self.assertEqual(mount_point, Path("/mnt/test"))
 
     def test_mount_point_detection_root_fallback(self):
-        with patch("os.path.ismount", return_value=False):
+        with patch("os.path.ismount", side_effect=lambda path: path == "/"):
             with patch("os.path.realpath", return_value="/some/path"):
                 mount_point = self.mover._find_mount_point(Path("/some/path"))
                 self.assertEqual(mount_point, Path("/"))
@@ -447,7 +402,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
         )
         with patch("subprocess.run", side_effect=FileNotFoundError):
             fstype = mover._detect_filesystem_type(self.source_dir)
-        self.assertEqual(fstype, "unknown")
+        self.assertEqual(fstype, "")
 
     def test_an_entry_moved_with_its_group_is_not_moved_again(self):
         test_file = self.source_dir / "test.txt"

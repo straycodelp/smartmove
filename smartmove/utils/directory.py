@@ -1,30 +1,43 @@
 """Parent directories created for -p (OPER-04)"""
 
+import logging
 import os
+from itertools import takewhile
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+
+def _sudo_user():
+    """(uid, gid) of the user who ran sudo; None without a usable SUDO_UID/SUDO_GID"""
+    try:
+        return int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"])
+    except (KeyError, ValueError):
+        return None
 
 
 class DirectoryManager:
-    """Creates directories once, owned by the invoking user"""
+    """Creates missing directories, owned by the invoking user"""
 
-    def __init__(self, dry_run=False):
+    def __init__(self, dry_run: bool):
         self.dry_run = dry_run
-        self.created_dirs = set()
 
-    def ensure_directory(self, path):
-        """Create path and its parents unless done already"""
-        path = Path(path)
-        if path in self.created_dirs or path.exists():
+    def ensure_directory(self, path) -> None:
+        """Create path and its missing parents; under sudo, give each of them to
+        the user who ran sudo, not to root. Nothing in a dry run."""
+        if self.dry_run:
             return
-
-        if not self.dry_run:
-            path.mkdir(parents=True, exist_ok=True)
-            # Under sudo: owned by the user who ran sudo, not by root
+        path = Path(path)
+        missing = list(takewhile(lambda p: not p.exists(), (path, *path.parents)))
+        path.mkdir(parents=True, exist_ok=True)  # pragma: no mutate (race only)
+        owner = _sudo_user()
+        if owner is None:
+            return
+        for created in missing:
             try:
-                original_uid = int(os.environ.get("SUDO_UID", os.getuid()))
-                original_gid = int(os.environ.get("SUDO_GID", os.getgid()))
-                os.chown(path, original_uid, original_gid)
-            except (ValueError, PermissionError):
-                pass
-
-        self.created_dirs.add(path)
+                os.chown(created, *owner)
+            except OSError as e:
+                logger.warning(
+                    f"Cannot give {created} to the invoking user (uid {owner[0]}): {e}"
+                )
+                return
