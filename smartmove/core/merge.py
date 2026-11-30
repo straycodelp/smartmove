@@ -82,7 +82,12 @@ class SameFilesystemMove:
         try:
             dst_st = self.ledger.lstat(dst)  # the dry-run view in a dry run
         except FileNotFoundError:
-            self._rename(src, dst, is_dir=src_is_dir)
+            self._rename(
+                src,
+                dst,
+                is_dir=src_is_dir,
+                replace=False,  # pragma: no mutate (None is False)
+            )
             return
         dst_is_dir = stat.S_ISDIR(dst_st.st_mode)
         if src_is_dir and dst_is_dir:
@@ -122,11 +127,14 @@ class SameFilesystemMove:
                 )
             )
         else:
-            self._rename(src, dst, replace=True)
+            self._rename(
+                src,
+                dst,
+                is_dir=False,  # pragma: no mutate (a file as a tree is one path)
+                replace=True,
+            )
 
-    # pragma: no mutate start (a file recorded as a tree is still just that path)
-    def _rename(self, src: Path, dst: Path, is_dir=False, replace=False) -> None:
-        # pragma: no mutate end
+    def _rename(self, src: Path, dst: Path, *, is_dir: bool, replace: bool) -> None:
         action = f"{src} → {dst}"
         if self.dry_run:
             verb = "Would replace" if replace else "Would move"

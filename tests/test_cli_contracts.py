@@ -24,6 +24,7 @@ ZERO_COUNTS = {
 }
 
 HELP = {
+    ("PATH",): "SOURCE DEST, SOURCE... DIRECTORY, or with -t: SOURCE...",
     ("-h", "--help"): "show this help message and exit",
     ("-t", "--target-directory"): "Move all SOURCE arguments into DIRECTORY",
     ("-T", "--no-target-directory"): (
@@ -92,19 +93,19 @@ def test_help_documents_every_option(monkeypatch):
 
     result = run_cli("--help")
 
+    assert parser.prog == "smv"
     assert {
-        tuple(a.option_strings): a.help for a in parser._actions if a.option_strings
+        tuple(a.option_strings) or (a.metavar,): a.help for a in parser._actions
     } == HELP
     text = result.stdout
     assert text.startswith("usage: smv [-h] [-t DIRECTORY | -T] ")
     assert " PATH [PATH ...]" in text.splitlines()[0]
     for help_text in HELP.values():
         assert help_text in text
-    assert "SOURCE DEST, SOURCE... DIRECTORY, or with -t: SOURCE..." in text
     assert "--outside-links {leave,move}" in text
-    assert "Cross-filesystem file mover with hardlink preservation" in text
+    assert "\nCross-filesystem file mover with hardlink preservation\n" in text
     assert text.endswith(
-        "Example: smv /mnt/ssd/movie /mnt/hdd/ --dry-run. Exit status: 0 all moved, "
+        "\nExample: smv /mnt/ssd/movie /mnt/hdd/ --dry-run. Exit status: 0 all moved, "
         "1 error, 2 entries skipped, 130/143 interrupted. Full behaviour: "
         "docs/SPEC.md\n"
     )
@@ -219,6 +220,31 @@ def test_target_directory_with_one_source(tmp_path):
         run_cli("-p", "-t", tmp_path / "new", tmp_path / "into" / "a").returncode == 0
     )
     assert (tmp_path / "new" / "a").read_text() == "a"
+
+
+@pytest.mark.spec("OPER-02", "OPER-04")
+def test_parents_creates_the_target_directory_of_several_sources(tmp_path):
+    for name in ("a", "b"):
+        (tmp_path / name).write_text(name)
+
+    result = run_cli("-p", "-t", tmp_path / "new", tmp_path / "a", tmp_path / "b")
+
+    assert result.returncode == 0, result.stderr
+    assert sorted(p.name for p in (tmp_path / "new").iterdir()) == ["a", "b"]
+
+
+@pytest.mark.spec("EXIT-04")
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_a_signal_becomes_interrupted_and_handlers_are_restored(signum):
+    before = signal.getsignal(signum)
+
+    with pytest.raises(cli.Interrupted) as interrupted:
+        with cli.interruptible():
+            signal.raise_signal(signum)
+
+    assert interrupted.value.signum == signum
+    assert str(interrupted.value) == signal.Signals(signum).name
+    assert signal.getsignal(signum) is before
 
 
 @pytest.mark.spec("OUT-02")

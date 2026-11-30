@@ -328,7 +328,7 @@ def main():
             report, document = run_all(args)
     except OperandError as e:
         logger.error(f"Fatal error: {e}")
-        report = MoveReport(source=" ".join(args.paths), destination="", error=str(e))
+        report = MoveReport(source=" ".join(args.paths), error=str(e))
         document = report.to_dict()
 
     if args.json:

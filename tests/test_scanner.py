@@ -211,7 +211,7 @@ def test_a_missing_path_is_on_the_filesystem_of_its_existing_parent(tmp_path):
 
 # Each fake prints its answer only when called with the expected arguments
 FINDMNT = r"""[ "$#" = 3 ] && [ "$1 $2 $3" = "-no FSTYPE,SOURCE /mnt" ] || exit 2
-[ -n "$FAKE_SLEEP" ] && exec sleep "$FAKE_SLEEP"
+[ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"  # then answer: only the timeout gives ""
 printf '%s\n' "$FAKE_FINDMNT"
 """
 BLKID = r"""[ "$#" = 5 ] && [ "$1 $2 $3 $4" = "-o value -s TYPE" ] || exit 2
@@ -257,6 +257,6 @@ def test_the_filesystem_type_is_unknown_when_findmnt_cannot_run(fake_bin, monkey
 
 def test_the_filesystem_type_is_unknown_when_findmnt_hangs(probe, monkeypatch):
     monkeypatch.setattr(scanner, "PROBE_TIMEOUT_SECONDS", 0.2)
-    monkeypatch.setenv("FAKE_SLEEP", "5")
+    monkeypatch.setenv("FAKE_SLEEP", "2")
 
     assert probe("ext4 /dev/sda1") == ""

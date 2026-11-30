@@ -764,7 +764,22 @@ def test_move_mode_finds_links_outside_the_source(cross_fs):
     assert mover.find_hardlinks(src / "a") == [src / "a", src_base / "outside" / "a2"]
 
 
-# --- what the user sees (OUT-02) ---------------------------------------------
+@pytest.mark.spec("LINK-05")
+def test_an_alias_of_a_found_link_does_not_hide_the_next_one(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a": "A"})
+    (src_base / "outside").mkdir()
+    os.link(src / "a", src_base / "outside" / "a2")
+    os.symlink(src, src_base / "view")  # src_base/view/a is the entry src/a
+    mover = _mover(src, dst_base / "tree", dry_run=True, outside_links="move")
+    key = fs_module.scanner.inode_key((src / "a").stat())
+    mover.hardlink_index = {key: [src_base / "view" / "a", src_base / "outside" / "a2"]}
+
+    assert mover.find_hardlinks(src / "a") == [src / "a", src_base / "outside" / "a2"]
+
+
+# --- what the user sees (OUT-02)---------------------------------------------
 
 
 @pytest.mark.spec("OUT-02")
