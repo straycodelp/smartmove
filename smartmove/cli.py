@@ -4,6 +4,7 @@
 import argparse
 import json
 import logging
+import os
 import signal
 import sys
 from contextlib import contextmanager
@@ -35,7 +36,7 @@ class SmvArgumentParser(argparse.ArgumentParser):
 
     def error(self, message):
         self.print_usage(sys.stderr)
-        self.exit(EXIT_FAILED, f"{self.prog}: error: {message}\n")
+        sys.exit(f"{self.prog}: error: {message}")  # exit status 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -258,7 +259,7 @@ def check_operands(sources, dest, into_directory, create_parents):
 
 def run(args, source, dest, no_target_directory=False, ledger=None):
     """Run one move and return its report; fatal errors are recorded in it"""
-    mover = None
+    report = MoveReport(source=source, destination=dest, dry_run=args.dry_run)
     try:
         mover = FileMover(
             source,
@@ -266,57 +267,43 @@ def run(args, source, dest, no_target_directory=False, ledger=None):
             args.parents,
             args.dry_run,
             args.quiet or args.json,
-            show_progress=not (args.no_progress or args.json or args.interactive),
+            show_progress=not (args.no_progress or args.interactive),
             outside_links=args.outside_links,
             force=args.force,
             backup=args.backup,
             backup_suffix=args.suffix,
             update=args.update,
             interactive=args.interactive,
-            ask=ask_on_terminal if args.interactive else None,
+            ask=ask_on_terminal,  # used with -i only
             verify=args.verify,
             no_target_directory=no_target_directory,
             ledger=ledger,
         )
-        if not mover.move() and not mover.report.exit_code:
-            mover.report.error = "Operation failed"
-        return mover.report
+        report = mover.report
+        mover.move()
     except Interrupted as e:
         logger.error(f"Interrupted by {e}: stopping; nothing was lost")
-        report = (
-            mover.report
-            if mover is not None
-            else MoveReport(source=source, destination=dest, dry_run=args.dry_run)
-        )
         report.interrupted = e.signum
-        return report
     except Exception as e:
         logger.error(f"Fatal error: {e}")
-        report = (
-            mover.report
-            if mover is not None
-            else MoveReport(source=source, destination=dest, dry_run=args.dry_run)
-        )
         report.error = str(e)
-        return report
+    return report
 
 
 def run_all(args):
     """Returns (report, json_document)"""
     sources, dest, into_directory = resolve_operands(args)
     check_operands(sources, dest, into_directory, args.parents)
-    ledger = RunLedger(dry_run=args.dry_run)
-    inside_dest = into_directory or (
-        Path(dest).is_dir() and not args.no_target_directory
-    )
-    for source in sources:
-        planned = Path(dest) / Path(source).name if inside_dest else Path(dest)
-        ledger.plan_move(normalize_path(source), normalize_path(planned))
     if len(sources) == 1:
-        target = dest.rstrip("/") + "/" if into_directory else dest
-        report = run(args, sources[0], target, args.no_target_directory, ledger)
+        target = os.path.join(dest, "") if into_directory else dest
+        report = run(args, sources[0], target, args.no_target_directory)
         return report, report.to_dict()
-    target = dest.rstrip("/") + "/"
+    # LINK-06: a hardlink inside another source goes where that source goes
+    ledger = RunLedger(dry_run=args.dry_run)
+    for source in sources:
+        planned = Path(dest) / Path(source).name
+        ledger.plan_move(normalize_path(source), normalize_path(planned))
+    target = os.path.join(dest, "")
     reports = []
     for source in sources:
         reports.append(run(args, source, target, ledger=ledger))
@@ -333,7 +320,7 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
-        parser.exit(EXIT_FAILED, "smv: SmartMove requires Linux\n")  # ENV-01
+        sys.exit("smv: SmartMove requires Linux")  # ENV-01, exit status 1
     configure_logging(args, parser)
 
     try:

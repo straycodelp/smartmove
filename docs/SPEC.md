@@ -249,7 +249,9 @@ Every option the command accepts, with the rules that define it.
   `--no-progress` hides the progress bar. `-i` and `--json` also hide it.
 - **OUT-03** The summary line reads `Moved N entries, X copied, G hardlink
   groups; S skipped, F failed`, followed by `, U already up to date` and
-  `, B backed up` when not zero (`Would move` in a dry run).
+  `, B backed up` when not zero (`Would move` in a dry run). X is in B, KiB,
+  MiB, GiB or TiB, with one decimal above B; a same-filesystem move reads
+  `renamed in place` instead of `X copied`.
 - **OUT-04** `--json` prints exactly one JSON document on stdout and nothing
   else there, also when the run cannot start or is interrupted. Keys: `status`
   (`ok`, `partial`, `failed`, `error`, `interrupted`), `exit_code`, `source`, `destination`,

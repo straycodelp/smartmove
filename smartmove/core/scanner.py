@@ -27,6 +27,7 @@ FS_SLOW_SCAN = {"ntfs", "ntfs-3g", "fuse.ntfs-3g"}
 
 FIND_PRINTF_FORMAT = "%D %i %p\\0"
 FIND_TIMEOUT_SECONDS = 300
+PROBE_TIMEOUT_SECONDS = 5  # findmnt, blkid
 
 InodeKey = tuple[int, int]
 
@@ -40,22 +41,12 @@ class SourceScan:
     """Everything learned from one pass over the source tree.
 
     ``groups`` lists, for every hardlinked regular file, the paths found
-    inside the source. Because st_nlink is the exact number of links on the
-    filesystem and hardlinks never cross filesystems, a group whose size
-    equals st_nlink is provably complete: no filesystem-wide scan is needed.
+    inside the source.
     """
 
     entries: int = 0  # non-directory entries, for progress reporting
     total_bytes: int = 0  # regular file data, each inode counted once
     groups: dict[InodeKey, list[Path]] = field(default_factory=dict)
-    nlinks: dict[InodeKey, int] = field(default_factory=dict)
-
-    def is_complete(self, key: InodeKey) -> bool:
-        return len(self.groups.get(key, ())) >= self.nlinks.get(key, 1)
-
-    @property
-    def incomplete_groups(self) -> int:
-        return sum(1 for key in self.nlinks if not self.is_complete(key))
 
     def _add(self, path: Path, st: os.stat_result, seen: set) -> None:
         self.entries += 1
@@ -67,7 +58,6 @@ class SourceScan:
             self.total_bytes += st.st_size
         if st.st_nlink > 1:
             self.groups.setdefault(key, []).append(path)
-            self.nlinks[key] = st.st_nlink
 
 
 def scan_source(source: Path) -> SourceScan:
@@ -83,79 +73,61 @@ def scan_source(source: Path) -> SourceScan:
         scan._add(source, st, seen)
         return scan
 
-    pending = [str(source)]
-    first = True
+    root = str(source)
+    pending = [root]
     while pending:
         directory = pending.pop()
         try:
             iterator = os.scandir(directory)
         except OSError:
-            if first:
+            if directory == root:
                 raise
             continue
-        first = False
         with iterator:
             for entry in iterator:
                 try:
-                    if entry.is_dir(follow_symlinks=False):
+                    if entry.is_dir(
+                        follow_symlinks=False,  # pragma: no mutate (None is False)
+                    ):
                         pending.append(entry.path)
                     else:
-                        scan._add(
-                            Path(entry.path), entry.stat(follow_symlinks=False), seen
+                        st = entry.stat(
+                            follow_symlinks=False,  # pragma: no mutate (None is False)
                         )
+                        scan._add(Path(entry.path), st, seen)
                 except OSError as e:
                     logger.debug(f"Cannot stat {entry.path}: {e}")
     return scan
 
 
 def find_mount_point(path: os.PathLike | str) -> Path:
-    """Find mount point for given path, handling non-existent paths"""
-    path = Path(path)
-    while not path.exists() and path.parent != path:
-        path = path.parent
-
-    current = os.path.realpath(str(path))
-    while not os.path.ismount(current):
-        parent = os.path.dirname(current)
-        if parent == current:
-            break
-        current = parent
+    """Mount point of the filesystem holding path, or that would hold it"""
+    current = os.path.realpath(path)
+    while not os.path.ismount(current):  # "/" always is one
+        current = os.path.dirname(current)
     return Path(current)
 
 
-def detect_filesystem_type(path: Path) -> str:
-    """Detect filesystem type using findmnt, with blkid fallback for fuseblk"""
+def _probe(command: list[str]) -> str:
+    """Stripped stdout of a quick system query; "" if it cannot run"""
     try:
         result = subprocess.run(
-            ["findmnt", "-no", "FSTYPE,SOURCE", str(path)],
-            capture_output=True,
-            text=True,
-            timeout=5,
+            command, capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS
         )
-        parts = result.stdout.strip().split(None, 1)
-        if not parts:
-            return "unknown"
-        fstype = parts[0].lower()
-        if fstype == "fuseblk" and len(parts) == 2:
-            real_type = _blkid_type(parts[1].strip())
-            if real_type:
-                return real_type
-        return fstype or "unknown"
-    except (subprocess.TimeoutExpired, OSError):
-        return "unknown"
-
-
-def _blkid_type(source: str) -> str:
-    try:
-        result = subprocess.run(
-            ["blkid", "-o", "value", "-s", "TYPE", source],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        return result.stdout.strip().lower()
     except (subprocess.TimeoutExpired, OSError):
         return ""
+    return result.stdout.strip()
+
+
+def detect_filesystem_type(path: Path) -> str:
+    """Type of the filesystem mounted at path, "" if unknown. For fuseblk,
+    the type blkid reads from the device."""
+    fields = _probe(["findmnt", "-no", "FSTYPE,SOURCE", str(path)]).split(None, 1)
+    if not fields:
+        return ""
+    if fields[0] == "fuseblk" and len(fields) == 2:
+        return _probe(["blkid", "-o", "value", "-s", "TYPE", fields[1]]) or "fuseblk"
+    return fields[0]
 
 
 def build_find_command(root: Path) -> list[str]:
@@ -176,19 +148,14 @@ def build_find_command(root: Path) -> list[str]:
 def parse_find_output(output: bytes) -> dict[InodeKey, list[Path]]:
     """Parse NUL-separated ``%D %i %p`` records into an index"""
     index: dict[InodeKey, list[Path]] = {}
-    for record in output.split(b"\0"):
-        if not record:
-            continue
-        parts = record.split(b" ", 2)
-        if len(parts) != 3:
-            logger.debug(f"Ignoring malformed find record: {record!r}")
-            continue
+    for record in filter(None, output.split(b"\0")):
         try:
-            key = (int(parts[0]), int(parts[1]))
+            device, inode, path = record.split(b" ", 2)
+            key = (int(device), int(inode))
         except ValueError:
             logger.debug(f"Ignoring malformed find record: {record!r}")
             continue
-        index.setdefault(key, []).append(Path(os.fsdecode(parts[2])))
+        index.setdefault(key, []).append(Path(os.fsdecode(path)))
     return index
 
 
