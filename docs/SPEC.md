@@ -189,7 +189,8 @@ Every option the command accepts, with the rules that define it.
   `-i`, then replacement (with backup if `-b`).
 - **CONFL-09** An entry created by the same run (moved there, or a backup) is
   never replaced and never used as a backup name, whatever the options: such a
-  conflict is skipped.
+  conflict is skipped. This holds under any of its names: where the
+  destination ignores letter case, `Photo` and `photo` are one entry.
 - **CONFL-10** Source and destination that are the same file (another link of
   the same inode) are a conflict, never a replacement.
 
@@ -237,6 +238,9 @@ Every option the command accepts, with the rules that define it.
   do, assuming no I/O error occurs: same conflicts, same counters (including
   backups and outside links) and the same exit status, also with several
   sources that interact (same names, merged directories, shared hardlinks).
+  Known limit: on a destination that ignores letter case or cannot hold an
+  entry (ENTRY-07), the dry run may report as moved what the real run skips or
+  fails.
 - **DRY-03** With `-i` the questions are shown, not asked, and assumed answered
   "yes".
 

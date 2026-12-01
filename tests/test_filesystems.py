@@ -35,6 +35,8 @@ from scenarios.test_matrix import (
     run_smv,
 )
 
+from smartmove.core.filesystem import CREATED_IN_THIS_RUN
+
 pytestmark = pytest.mark.skipif(os.geteuid() != 0, reason="loop devices need root")
 
 POSIX_PAIRS = [("btrfs", "xfs"), ("xfs", "btrfs"), ("ext4", "btrfs"), ("btrfs", "ext4")]
@@ -200,3 +202,57 @@ def test_non_posix_filesystems_never_lose_data(src_type, dst_type, mounts, monke
     ):
         assert (dst_base / "tree" / rel).read_text() == content, f"{rel} not moved"
         assert not (src_base / "tree" / rel).exists(), f"{rel} still at the source"
+
+
+# --- names differing only in case on FAT (CONFL-09) ---------------------------
+
+CASE_OPTIONS = [(), ("-f",), ("-u",), ("-i",), ("-b",)]
+
+
+def _case_contents(*roots):
+    return sorted(c for root in roots for c in _contents(root))
+
+
+@pytest.mark.spec("CONFL-09", "SAFE-06")
+@pytest.mark.parametrize("options", CASE_OPTIONS, ids=lambda o: "+".join(o) or "none")
+@pytest.mark.parametrize("dest_dir_exists", [False, True])
+def test_names_differing_only_in_case_never_replace_each_other(
+    mounts, monkeypatch, options, dest_dir_exists
+):
+    src_base, dst_base = _bases(mounts, "ext4", "vfat")
+    (src_base / "tree").mkdir()
+    (src_base / "tree" / "Photo").write_text("upper")
+    (src_base / "tree" / "photo").write_text("lower")
+    if dest_dir_exists:
+        (dst_base / "tree").mkdir()
+
+    argv = [*options, "-q", "--no-progress", str(src_base / "tree"), str(dst_base)]
+    report = run_smv(argv, "y\n" * 5, monkeypatch)
+
+    assert _case_contents(src_base, dst_base) == ["lower", "upper"]
+    assert (dst_base / "tree" / "Photo").read_text() == "upper"  # name order
+    assert (src_base / "tree" / "photo").read_text() == "lower"
+    assert report.skipped == [(dst_base / "tree" / "photo", CREATED_IN_THIS_RUN)]
+    assert report.exit_code == 2
+
+
+@pytest.mark.spec("CONFL-09", "SAFE-06", "OPER-02")
+@pytest.mark.parametrize("options", CASE_OPTIONS, ids=lambda o: "+".join(o) or "none")
+@pytest.mark.parametrize("src_type", ["ext4", "vfat"], ids=["cross-fs", "same-fs"])
+def test_sources_differing_only_in_case_never_replace_each_other(
+    mounts, monkeypatch, options, src_type
+):
+    src_base, dst_base = _bases(mounts, src_type, "vfat")
+    for name, content in (("one/Photo", "upper"), ("two/photo", "lower")):
+        (src_base / name).parent.mkdir()
+        (src_base / name).write_text(content)
+
+    argv = [*options, "-q", "--no-progress"]
+    argv += [str(src_base / "one" / "Photo"), str(src_base / "two" / "photo")]
+    report = run_smv([*argv, str(dst_base)], "y\n" * 5, monkeypatch)
+
+    assert _case_contents(src_base, dst_base) == ["lower", "upper"]
+    assert (dst_base / "Photo").read_text() == "upper"
+    assert (src_base / "two" / "photo").read_text() == "lower"
+    assert [reason for _, reason in report.skipped] == [CREATED_IN_THIS_RUN]
+    assert report.exit_code == 2

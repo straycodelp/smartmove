@@ -241,6 +241,39 @@ def test_a_dry_run_shows_the_question_and_assumes_yes(tmp_path, capsys):
 
 
 @pytest.mark.spec("CONFL-09")
+def test_an_entry_of_the_run_is_known_under_another_name(tmp_path):
+    """Another name of the same entry: a hardlink here, a name differing only in
+    case on FAT"""
+    (tmp_path / "moved").write_text("x")
+    os.link(tmp_path / "moved", tmp_path / "alias")
+    ledger = RunLedger(dry_run=False)
+    ledger.record(tmp_path / "moved")
+    assert tmp_path / "alias" in ledger
+
+
+@pytest.mark.spec("CONFL-09")
+def test_a_tree_of_the_run_is_known_through_another_name(tmp_path):
+    (tmp_path / "tree").mkdir()
+    (tmp_path / "tree" / "f").write_text("x")
+    os.symlink(tmp_path / "tree", tmp_path / "alias")
+    ledger = RunLedger(dry_run=False)
+    ledger.record_tree(tmp_path / "tree")
+    assert tmp_path / "alias" / "f" in ledger
+
+
+@pytest.mark.spec("CONFL-09")
+def test_other_entries_are_not_of_the_run(tmp_path):
+    (tmp_path / "moved").write_text("x")
+    (tmp_path / "other").write_text("y")
+    (tmp_path / "tree").mkdir()
+    ledger = RunLedger(dry_run=False)
+    ledger.record(tmp_path / "moved")
+    ledger.record_tree(tmp_path / "tree")
+    assert tmp_path / "other" not in ledger
+    assert tmp_path / "missing" not in ledger
+
+
+@pytest.mark.spec("CONFL-09")
 def test_everything_under_a_tree_of_the_run_belongs_to_the_run(tmp_path):
     ledger = RunLedger(dry_run=False)
     ledger.record_tree(tmp_path / "moved")
