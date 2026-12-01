@@ -490,6 +490,30 @@ def test_entries_are_moved_in_name_order_whatever_the_directory_order(
     assert (dst / "a~").read_text() == "old"
 
 
+@pytest.mark.spec("CONFL-05", "LINK-02", "DRY-02")
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_backup_never_takes_the_name_of_a_link_of_the_same_group(cross_fs, dry_run):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"a": "new"})
+    os.link(src / "a", src / "a~")
+    _tree(dst, {"a": "old"})
+
+    mover = _mover(src, dst, dry_run=dry_run, policy=ConflictPolicy(backup=True))
+    mover.move_directory()
+
+    report = mover.report
+    assert (report.skipped, report.entries_moved, report.backups_created) == (
+        [],
+        2,
+        1,
+    )
+    if not dry_run:
+        assert (dst / "a.~1~").read_text() == "old"
+        assert os.path.samefile(dst / "a", dst / "a~")
+        assert (dst / "a").read_text() == "new"
+
+
 @pytest.mark.spec("CONFL-09")
 def test_entries_created_by_this_run_are_never_replaced(cross_fs, caplog):
     src_base, dst_base = cross_fs

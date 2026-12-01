@@ -65,6 +65,18 @@ def normalize_path(path) -> Path:
     return Path(os.path.realpath(path.parent)) / path.name
 
 
+class _TakenNames:
+    """Names a backup must not take: the run's own entries (CONFL-09) and the
+    destinations of the group being moved (CONFL-05)"""
+
+    def __init__(self, ledger, pairs):
+        self.ledger = ledger
+        self.group = {dest for _, dest in pairs}
+
+    def __contains__(self, path) -> bool:
+        return path in self.group or path in self.ledger
+
+
 class CrossFilesystemMover:
     """Handles cross-filesystem moves with hardlink preservation"""
 
@@ -371,6 +383,7 @@ class CrossFilesystemMover:
         """
         source = pairs[0][0]
         digest = None
+        taken = _TakenNames(self.ledger, pairs)
         if len(pairs) == 1:
             by_device = {None: [pairs[0][1]]}  # common case: no stat needed
         else:
@@ -395,7 +408,7 @@ class CrossFilesystemMover:
                             dest,
                             dest in replaceable,
                             self.policy.backup_suffix,
-                            taken=self.ledger,
+                            taken=taken,
                             move=last,
                         )
                     )
@@ -408,11 +421,12 @@ class CrossFilesystemMover:
 
     def _plan_in_dry_run(self, pairs, replaceable):
         """Record what a real run would create, so later checks see it (DRY-02)"""
+        taken = _TakenNames(self.ledger, pairs)
         for source, dest in pairs:
             self._plan_parents(source, dest)
             if dest in replaceable and self.policy.backup_suffix:
                 backup = planned_backup_name(
-                    dest, self.policy.backup_suffix, self.ledger, self.ledger
+                    dest, self.policy.backup_suffix, self.ledger, taken
                 )
                 self.ledger.record(backup, source=dest)
                 self.report.backups_created += 1

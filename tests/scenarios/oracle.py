@@ -14,8 +14,9 @@ Documented rules encoded here:
 - an existing destination file: skipped by default; -f replaces; -b renames
   it to NAME~ first; -u replaces only if the source is newer (otherwise "up to
   date", not a conflict); -i asks (no answer means no; a dry run assumes yes)
-- -b never destroys anything: if NAME~ is taken (by any entry, or by something
-  created earlier in the run) the backup goes to the first free NAME.~N~
+- -b never destroys anything: if NAME~ is taken (by any entry, by something
+  created earlier in the run, or by a link of the group being moved) the backup
+  goes to the first free NAME.~N~
 - an existing destination created earlier in the same run is a conflict
 - cross-filesystem hardlink groups move all-or-nothing; on the same filesystem
   every link is renamed on its own (the inode, hence the link, is preserved)
@@ -221,7 +222,7 @@ class Oracle:
             return
         for dest in existing:
             if self.opts.backup:
-                backup = self._backup_name(dest)
+                backup = self._backup_name(dest, dests)
                 self.D[backup] = self.D[dest]
                 self.created.add(backup)
                 self.backups += 1
@@ -243,13 +244,18 @@ class Oracle:
         if not self.same_fs and len(members) > 1:
             self.hardlink_groups += 1
 
-    def _backup_name(self, dest: str) -> str:
-        """NAME<suffix>, or the first free NAME.~N~: a backup destroys nothing"""
+    def _backup_name(self, dest: str, group: list) -> str:
+        """NAME<suffix>, or the first free NAME.~N~: a backup destroys nothing,
+        and never takes a name its own hardlink group is about to use"""
         candidates = [dest + self.opts.suffix] + [
             f"{dest}.~{n}~" for n in range(1, 100)
         ]
         for candidate in candidates:
-            if candidate not in self.D and not self._created(candidate):
+            if (
+                candidate not in self.D
+                and not self._created(candidate)
+                and candidate not in group
+            ):
                 return candidate
         raise AssertionError("no free backup name in the scenario")
 

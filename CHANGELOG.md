@@ -59,6 +59,8 @@ may change behaviour.
   run.
 - Across filesystems, entries were handled in directory order, so name clashes
   (backups) could end differently from run to run.
+- Across filesystems, with `-b`, a hardlink group with links `NAME` and `NAME~`
+  was skipped (its backup took `NAME~`), while `--dry-run` reported it moved.
 
 ## [0.3.0] - 2026-06-07
 
