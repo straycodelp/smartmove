@@ -267,6 +267,7 @@ def run(args, source, dest, no_target_directory=False, ledger=None):
             args.parents,
             args.dry_run,
             args.quiet or args.json,
+            verbose=args.verbose,
             show_progress=not (args.no_progress or args.interactive),
             outside_links=args.outside_links,
             force=args.force,

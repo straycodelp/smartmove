@@ -513,7 +513,7 @@ class TestConflictsCrossFilesystem:
     def test_dry_run_reports_conflict_and_touches_nothing(self, cross_fs, capsys):
         src, dest = self._tree_with_conflict(cross_fs)
 
-        move(src, dest.parent, dry_run=True)
+        move(src, dest.parent, dry_run=True, verbose=True)
 
         assert (dest / "a.txt").read_text() == "old"
         assert (src / "a.txt").read_text() == "new"
@@ -750,7 +750,7 @@ class TestSameFilesystemMerge:
         before_src = sorted(p.relative_to(src) for p in src.rglob("*"))
         before_dst = sorted(p.relative_to(dst) for p in dst.rglob("*"))
 
-        assert move(src, dst.parent, dry_run=True) is True
+        assert move(src, dst.parent, dry_run=True, verbose=True) is True
 
         assert sorted(p.relative_to(src) for p in src.rglob("*")) == before_src
         assert sorted(p.relative_to(dst) for p in dst.rglob("*")) == before_dst

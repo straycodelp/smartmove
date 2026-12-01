@@ -49,7 +49,7 @@ def test_p_with_an_existing_parent_creates_nothing(tmp_path, capsys):
     (tmp_path / "f").write_text("x")
     capsys.readouterr()
     assert _mover(
-        tmp_path / "f", tmp_path / "g", create_parents=True, quiet=False
+        tmp_path / "f", tmp_path / "g", create_parents=True, quiet=False, verbose=True
     ).move()
     assert _lines(capsys) == [
         f"✓ Moved: {tmp_path / 'f'} → {tmp_path / 'g'}",
@@ -62,7 +62,11 @@ def test_p_creates_the_parent_and_says_so(tmp_path, capsys):
     (tmp_path / "f").write_text("x")
     capsys.readouterr()
     assert _mover(
-        tmp_path / "f", tmp_path / "a" / "b" / "f", create_parents=True, quiet=False
+        tmp_path / "f",
+        tmp_path / "a" / "b" / "f",
+        create_parents=True,
+        quiet=False,
+        verbose=True,
     ).move()
     assert (tmp_path / "a" / "b" / "f").read_text() == "x"
     assert _lines(capsys)[0] == f"✓ Created parent directory: {tmp_path / 'a' / 'b'}"
@@ -77,6 +81,7 @@ def test_p_in_a_dry_run_creates_nothing(tmp_path, capsys):
         tmp_path / "a" / "f",
         create_parents=True,
         quiet=False,
+        verbose=True,
         dry_run=True,
     )
     assert mover.move()
@@ -87,6 +92,42 @@ def test_p_in_a_dry_run_creates_nothing(tmp_path, capsys):
     ]
     assert lines[-1] == "Would complete operation"
     assert not (tmp_path / "a").exists()
+
+
+@pytest.mark.spec("OUT-02")
+def test_without_v_a_move_prints_nothing(tmp_path, capsys):
+    (tmp_path / "f").write_text("x")
+    (tmp_path / "moved").write_text("x")
+    ledger = RunLedger(dry_run=False)
+    ledger.moved_sources.add(tmp_path / "moved")
+    capsys.readouterr()
+    assert _mover(
+        tmp_path / "f", tmp_path / "a" / "f", create_parents=True, quiet=False
+    ).move()
+    assert _mover(tmp_path / "moved", tmp_path / "g", quiet=False, ledger=ledger).move()
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.spec("OUT-02", "DRY-01")
+def test_without_v_a_dry_run_prints_only_that_it_is_one(tmp_path, capsys):
+    (tmp_path / "f").write_text("x")
+    capsys.readouterr()
+    assert _mover(
+        tmp_path / "f",
+        tmp_path / "a" / "f",
+        create_parents=True,
+        quiet=False,
+        dry_run=True,
+    ).move()
+    assert _lines(capsys) == ["DRY RUN - Previewing actions only"]
+
+
+@pytest.mark.spec("OUT-02", "DRY-01")
+def test_quiet_hides_the_dry_run_line(tmp_path, capsys):
+    (tmp_path / "f").write_text("x")
+    capsys.readouterr()
+    assert _mover(tmp_path / "f", tmp_path / "g", dry_run=True, verbose=True).move()
+    assert capsys.readouterr().out == ""
 
 
 # --- method and outcome (OUT-04) ------------------------------------------------
@@ -110,7 +151,10 @@ def test_a_move_with_problems_does_not_claim_success(tmp_path, capsys, caplog):
     (tmp_path / "g").write_text("old")
     capsys.readouterr()
     with caplog.at_level(logging.WARNING):
-        assert _mover(tmp_path / "f", tmp_path / "g", quiet=False).move() is False
+        assert (
+            _mover(tmp_path / "f", tmp_path / "g", quiet=False, verbose=True).move()
+            is False
+        )
     assert "Operation completed successfully" not in _lines(capsys)
     assert caplog.messages[-1] == (
         "1 item(s) skipped and left at the source because of conflicts at the "
@@ -167,7 +211,9 @@ def test_a_source_moved_with_another_sources_group_is_not_moved_again(tmp_path, 
     ledger = RunLedger(dry_run=False)
     ledger.moved_sources.add(tmp_path / "f")
     capsys.readouterr()
-    mover = _mover(tmp_path / "f", tmp_path / "g", quiet=False, ledger=ledger)
+    mover = _mover(
+        tmp_path / "f", tmp_path / "g", quiet=False, verbose=True, ledger=ledger
+    )
     assert mover.move()
     assert _lines(capsys) == [f"Already moved with a hardlink group: {tmp_path / 'f'}"]
 
@@ -181,6 +227,7 @@ def test_a_dry_run_shows_the_question_and_assumes_yes(tmp_path, capsys):
         tmp_path / "f",
         tmp_path / "g",
         quiet=False,
+        verbose=True,
         dry_run=True,
         interactive=True,
         ask=lambda q: pytest.fail("a dry run never asks"),

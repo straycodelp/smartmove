@@ -75,6 +75,7 @@ class CrossFilesystemMover:
         *,
         dry_run=False,
         quiet,
+        verbose=False,
         show_progress,
         outside_links="leave",
         report=None,
@@ -94,7 +95,7 @@ class CrossFilesystemMover:
         self.verify = verify
         self.ledger = ledger if ledger is not None else RunLedger(dry_run=dry_run)
         self.report = report if report is not None else MoveReport()
-        self.verbose_mode = logging.getLogger().getEffectiveLevel() <= logging.INFO
+        self.verbose = verbose
 
         self.handled_paths = set()
         self.temp_files = set()
@@ -166,9 +167,8 @@ class CrossFilesystemMover:
             )
 
     def _print_action(self, message):
-        """Print action with timestamp unless quiet mode"""
-        # Log actions when verbose or progress disabled to avoid output conflicts
-        if not self.quiet and (self.verbose_mode or not self.show_progress):
+        """One line per action, with -v only (OUT-02)"""
+        if self.verbose and not self.quiet:
             timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S,%f")[:-3]
             print(f"{timestamp} - {message}")
 
@@ -647,7 +647,7 @@ class CrossFilesystemMover:
         progress = ProgressReporter(
             self.source_scan.entries,
             quiet=self.quiet,
-            show_progress=self.show_progress and not self.verbose_mode,  # OUT-02
+            show_progress=self.show_progress and not self.verbose,  # OUT-02
         )
 
         try:

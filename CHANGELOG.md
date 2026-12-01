@@ -23,6 +23,8 @@ may change behaviour.
 - Exit status: 2 when entries were skipped; 1 for usage errors; 130 and 143 when
   interrupted.
 - Warnings are shown without `-v`.
+- One line per action only with `-v`; without it, a dry run says so in its first
+  line.
 - Sources are deleted only after the destination filesystem has been flushed
   (`syncfs`, every 1,000 entries or 512 MiB).
 - The filesystem-wide `find` runs only with `--outside-links=move`, and only when

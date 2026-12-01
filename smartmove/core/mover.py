@@ -27,6 +27,7 @@ class FileMover:
         create_parents=False,
         dry_run=False,
         quiet=False,
+        verbose=False,
         show_progress=True,
         outside_links="leave",
         force=False,
@@ -52,6 +53,7 @@ class FileMover:
         self.create_parents = create_parents
         self.dry_run = dry_run
         self.quiet = quiet
+        self.verbose = verbose
         self.dir_manager = DirectoryManager(dry_run)
         self.show_progress = show_progress
         self.outside_links = outside_links
@@ -110,11 +112,15 @@ class FileMover:
         self._print_action(f"Would ask: {question}?")
         return True
 
-    def _print_action(self, message):
-        """Print action with timestamp unless quiet mode"""
+    def _print_line(self, message):
         if not self.quiet:
             timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S,%f")[:-3]
             print(f"{timestamp} - {message}")
+
+    def _print_action(self, message):
+        """One line per action, with -v only (OUT-02)"""
+        if self.verbose:
+            self._print_line(message)
 
     def _source_is_directory(self):
         return self.source_path.is_dir() and not self.source_path.is_symlink()
@@ -156,6 +162,7 @@ class FileMover:
             self.dest_path,
             dry_run=self.dry_run,
             quiet=self.quiet,
+            verbose=self.verbose,
             show_progress=self.show_progress,
             outside_links=self.outside_links,
             policy=self.policy,
@@ -176,7 +183,7 @@ class FileMover:
             )
             return True
         if self.dry_run:
-            self._print_action("DRY RUN - Previewing actions only")
+            self._print_line("DRY RUN - Previewing actions only")  # also without -v
 
         if self.create_parents and not self.dest_path.parent.exists():
             self.dir_manager.ensure_directory(self.dest_path.parent)

@@ -243,7 +243,8 @@ Every option the command accepts, with the rules that define it.
 - **OUT-01** Actions, the progress bar and the summary go to stdout; warnings
   and errors go to stderr.
 - **OUT-02** Default: warnings and errors, the progress bar (directories across
-  filesystems only), the summary line. `-v` adds informational messages and
+  filesystems only), the summary line; a dry run first prints
+  `DRY RUN - Previewing actions only`. `-v` adds informational messages and
   replaces the progress bar with one line per action; `--debug` (only with
   `-v`) adds debug messages. `-q` shows errors only and no summary.
   `--no-progress` hides the progress bar. `-i` and `--json` also hide it.

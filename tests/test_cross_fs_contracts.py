@@ -538,7 +538,7 @@ def test_verbose_transcript_of_a_move(cross_fs, capsys):
     src, dst = src_base / "tree", dst_base / "tree"
     _tree(src, {"a": "A"})
     os.link(src / "a", src / "b")
-    mover = _mover(src, dst, quiet=False)
+    mover = _mover(src, dst, quiet=False, verbose=True)
     capsys.readouterr()
     assert mover.move_directory()
 
@@ -561,7 +561,7 @@ def test_verbose_transcript_of_a_dry_run(cross_fs, capsys):
     _tree(src, {"a": "A", "sub/c": "C"})
     os.link(src / "a", src / "b")
     _tree(dst, {"sub/c": "existing"})
-    mover = _mover(src, dst, quiet=False, dry_run=True)
+    mover = _mover(src, dst, quiet=False, verbose=True, dry_run=True)
     capsys.readouterr()
     mover.move_directory()
 
@@ -794,14 +794,13 @@ def test_quiet_prints_nothing_even_with_a_progress_bar(cross_fs, capsys):
 
 
 @pytest.mark.spec("OUT-02")
-def test_verbose_replaces_the_progress_bar_with_one_line_per_action(
-    cross_fs, capsys, caplog
-):
+def test_verbose_replaces_the_progress_bar_with_one_line_per_action(cross_fs, capsys):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
     _tree(src, {f"f{i}": "x" for i in range(12)})
-    caplog.set_level(logging.INFO)
-    mover = _mover(src, dst_base / "tree", quiet=False, show_progress=True)
+    mover = _mover(
+        src, dst_base / "tree", quiet=False, verbose=True, show_progress=True
+    )
     capsys.readouterr()
     assert mover.move_directory()
 
@@ -849,7 +848,11 @@ def test_verbose_transcript_of_an_up_to_date_file(cross_fs, capsys):
     os.utime(src_base / "f", (1_000_000_000, 1_000_000_000))
     (dst_base / "f").write_text("newer destination")
     mover = _mover(
-        src_base / "f", dst_base / "f", quiet=False, policy=ConflictPolicy(update=True)
+        src_base / "f",
+        dst_base / "f",
+        quiet=False,
+        verbose=True,
+        policy=ConflictPolicy(update=True),
     )
     capsys.readouterr()
     mover.move_file()
@@ -863,7 +866,7 @@ def test_verbose_dry_run_names_the_directories_it_would_create(cross_fs, capsys)
     src_base, dst_base = cross_fs
     src, dst = src_base / "tree", dst_base / "tree"
     _tree(src, {"sub/f": "x"})
-    mover = _mover(src, dst, quiet=False, dry_run=True)
+    mover = _mover(src, dst, quiet=False, verbose=True, dry_run=True)
     capsys.readouterr()
     mover.move_directory()
     lines = _transcript(capsys, mover)
@@ -879,10 +882,19 @@ def test_verbose_real_run_reports_skips_as_skipped(cross_fs, capsys):
     src_base, dst_base = cross_fs
     (src_base / "f").write_text("new")
     (dst_base / "f").write_text("old")
-    mover = _mover(src_base / "f", dst_base / "f", quiet=False)
+    mover = _mover(src_base / "f", dst_base / "f", quiet=False, verbose=True)
     capsys.readouterr()
     mover.move_file()
     assert _transcript(capsys, mover) == [f"Skipped: {dst_base / 'f'}"]
+
+
+@pytest.mark.spec("OUT-02")
+def test_without_v_no_action_is_printed(tree, capsys):
+    src, dst = tree
+    mover = _mover(src, dst, quiet=False)  # no progress bar either
+    capsys.readouterr()
+    assert mover.move_directory()
+    assert capsys.readouterr().out == ""
 
 
 # --- filesystem index with --outside-links=move (LINK-05, ENV-02) ----------

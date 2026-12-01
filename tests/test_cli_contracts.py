@@ -1,6 +1,7 @@
 """smv messages, JSON documents and exit statuses, exactly as printed."""
 
 import json
+import re
 import signal
 import sys
 
@@ -248,21 +249,45 @@ def test_a_signal_becomes_interrupted_and_handlers_are_restored(signum):
 
 
 @pytest.mark.spec("OUT-02")
-def test_actions_are_printed_only_without_a_progress_bar(cross_fs):
+@pytest.mark.parametrize(
+    "same_fs, action, summary",
+    [
+        (True, "✓ Moved: ", "Moved 1 entries, renamed in place, 0 hardlink groups"),
+        (False, "✓ Created: ", "Moved 1 entries, 1 B copied, 0 hardlink groups"),
+    ],
+)
+def test_actions_are_printed_only_with_v(cross_fs, same_fs, action, summary):
     src_base, dst_base = cross_fs
-    (src_base / "tree").mkdir()
-    (src_base / "tree" / "f").write_text("f")
+    base = src_base if same_fs else dst_base
+    for name in ("one", "two"):
+        (src_base / name).mkdir()
+        (src_base / name / "f").write_text("f")
 
-    with_bar = run_cli(src_base / "tree", dst_base / "one")
-    (src_base / "tree").mkdir()
-    (src_base / "tree" / "f").write_text("f")
-    without_bar = run_cli(src_base / "tree", dst_base / "two", "--no-progress")
+    plain = run_cli(src_base / "one", base / "one-moved", "--no-progress")
+    verbose = run_cli(src_base / "two", base / "two-moved", "-v")
 
-    assert with_bar.returncode == without_bar.returncode == 0
-    assert f"✓ Created: {dst_base / 'one' / 'f'}" not in with_bar.stdout
-    assert f"✓ Created: {dst_base / 'two' / 'f'}" in without_bar.stdout
-    assert with_bar.stdout.endswith(
-        "\nMoved 1 entries, 1 B copied, 0 hardlink groups; 0 skipped, 0 failed\n"
+    assert plain.returncode == verbose.returncode == 0
+    assert plain.stdout == f"{summary}; 0 skipped, 0 failed\n"
+    assert action in verbose.stdout
+    assert "Operation completed successfully" in verbose.stdout
+
+
+@pytest.mark.spec("OUT-02", "DRY-01")
+def test_a_dry_run_says_so_before_anything_else(cross_fs):
+    src_base, dst_base = cross_fs
+    (src_base / "f").write_text("f")
+
+    result = run_cli(src_base / "f", dst_base / "new" / "f", "-p", "--dry-run")
+
+    assert result.returncode == 0, result.stderr
+    first, summary = result.stdout.splitlines()
+    assert re.fullmatch(
+        r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} - "
+        r"DRY RUN - Previewing actions only",
+        first,
+    )
+    assert summary == (
+        "Would move 1 entries, 1 B copied, 0 hardlink groups; 0 skipped, 0 failed"
     )
 
 

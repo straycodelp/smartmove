@@ -262,7 +262,7 @@ def test_verbose_transcript_of_a_merge(trees, capsys):
     (dst / "sub").mkdir()
     (dst / "a").write_text("old")
     capsys.readouterr()
-    _move(src, dst, quiet=False, force=True)
+    _move(src, dst, quiet=False, verbose=True, force=True)
     assert _lines(capsys) == [
         f"✓ Moved: {src / 'a'} → {dst / 'a'}",
         f"✓ Moved: {src / 'sub' / 'b'} → {dst / 'sub' / 'b'}",
@@ -278,7 +278,7 @@ def test_verbose_transcript_of_a_dry_run_merge(trees, capsys):
     (dst / "sub").mkdir()
     (dst / "a").write_text("old")
     capsys.readouterr()
-    _move(src, dst, quiet=False, force=True, dry_run=True)
+    _move(src, dst, quiet=False, verbose=True, force=True, dry_run=True)
     assert _lines(capsys) == [
         "DRY RUN - Previewing actions only",
         f"Would replace: {src / 'a'} → {dst / 'a'}",
@@ -296,9 +296,9 @@ def test_verbose_transcript_of_skips_and_up_to_date_files(trees, capsys):
     (dst / "sub" / "b").write_text("old")
     os.utime(dst / "sub" / "b", (1_000_000_000, 1_000_000_000))
     capsys.readouterr()
-    _move(src / "a", dst / "a", quiet=False, update=True)
-    _move(src / "sub" / "b", dst / "sub" / "b", quiet=False)
-    _move(src / "sub" / "b", dst / "sub" / "b", quiet=False, dry_run=True)
+    _move(src / "a", dst / "a", quiet=False, verbose=True, update=True)
+    _move(src / "sub" / "b", dst / "sub" / "b", quiet=False, verbose=True)
+    _move(src / "sub" / "b", dst / "sub" / "b", quiet=False, verbose=True, dry_run=True)
     assert _lines(capsys) == [
         f"Up to date, left in place: {dst / 'a'}",
         "Operation completed successfully",
