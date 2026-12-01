@@ -110,11 +110,7 @@ class SameFilesystemMove:
             )
             return
         if dst in self.ledger:
-            self._skip(
-                DestinationConflict(
-                    dst, "Would overwrite an entry created earlier in this run"
-                )
-            )
+            self._skip(DestinationConflict(dst, self.ledger.conflict_reason(dst)))
             return
         decision = self.policy.decide(src_st, [(dst, dst_st)])
         if decision is Decision.UP_TO_DATE:

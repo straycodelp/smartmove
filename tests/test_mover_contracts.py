@@ -10,7 +10,12 @@ import re
 
 import pytest
 
-from smartmove.core.ledger import RunLedger
+from smartmove.core import ledger as ledger_module
+from smartmove.core.ledger import (
+    CREATED_IN_THIS_RUN,
+    SAME_NAME_THERE,
+    RunLedger,
+)
 from smartmove.core.mover import FileMover
 
 TIMESTAMP = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} - "
@@ -242,35 +247,132 @@ def test_a_dry_run_shows_the_question_and_assumes_yes(tmp_path, capsys):
 
 @pytest.mark.spec("CONFL-09")
 def test_an_entry_of_the_run_is_known_under_another_name(tmp_path):
-    """Another name of the same entry: a hardlink here, a name differing only in
-    case on FAT"""
+    """Two names of one entry, as letter case gives on FAT"""
     (tmp_path / "moved").write_text("x")
-    os.link(tmp_path / "moved", tmp_path / "alias")
+    os.link(tmp_path / "moved", tmp_path / "MOVED")
     ledger = RunLedger(dry_run=False)
     ledger.record(tmp_path / "moved")
-    assert tmp_path / "alias" in ledger
+    assert tmp_path / "MOVED" in ledger
+    assert ledger.conflict_reason(tmp_path / "MOVED") == SAME_NAME_THERE
+    assert ledger.conflict_reason(tmp_path / "moved") == CREATED_IN_THIS_RUN
 
 
 @pytest.mark.spec("CONFL-09")
 def test_a_tree_of_the_run_is_known_through_another_name(tmp_path):
     (tmp_path / "tree").mkdir()
     (tmp_path / "tree" / "f").write_text("x")
-    os.symlink(tmp_path / "tree", tmp_path / "alias")
+    os.symlink(tmp_path / "tree", tmp_path / "TREE")  # not a directory entry
     ledger = RunLedger(dry_run=False)
     ledger.record_tree(tmp_path / "tree")
-    assert tmp_path / "alias" / "f" in ledger
+    assert tmp_path / "tree" / "f" in ledger
+    assert tmp_path / "TREE" / "f" not in ledger
 
 
 @pytest.mark.spec("CONFL-09")
 def test_other_entries_are_not_of_the_run(tmp_path):
     (tmp_path / "moved").write_text("x")
-    (tmp_path / "other").write_text("y")
+    (tmp_path / "MOVED").write_text("another file")
     (tmp_path / "tree").mkdir()
     ledger = RunLedger(dry_run=False)
     ledger.record(tmp_path / "moved")
     ledger.record_tree(tmp_path / "tree")
-    assert tmp_path / "other" not in ledger
+    assert tmp_path / "MOVED" not in ledger
     assert tmp_path / "missing" not in ledger
+
+
+def _hide(monkeypatch, name):
+    """`name` answers but is not listed, as a FAT short name"""
+    listdir, calls = os.listdir, []
+
+    def listing(path):
+        calls.append(path)
+        return [n for n in listdir(path) if n != name]
+
+    monkeypatch.setattr(os, "listdir", listing)
+    return calls
+
+
+@pytest.mark.spec("CONFL-09")
+@pytest.mark.parametrize("hidden, known", [("SHORT~1", True), ("none", False)])
+def test_only_an_unlisted_name_is_compared_with_every_entry(
+    tmp_path, monkeypatch, hidden, known
+):
+    (tmp_path / "LongName").write_text("x")
+    os.link(tmp_path / "LongName", tmp_path / "SHORT~1")
+    ledger = RunLedger(dry_run=False)
+    ledger.record(tmp_path / "LongName")
+    _hide(monkeypatch, hidden)
+    assert (tmp_path / "SHORT~1" in ledger) is known
+
+
+@pytest.mark.spec("CONFL-09")
+def test_a_directory_is_listed_again_only_for_an_unknown_name(tmp_path, monkeypatch):
+    (tmp_path / "a").write_text("a")
+    ledger = RunLedger(dry_run=False)
+    calls = _hide(monkeypatch, "none")
+    assert tmp_path / "a" not in ledger
+    first = len(calls)
+    assert tmp_path / "a" not in ledger
+    assert len(calls) == first  # cached
+    (tmp_path / "b").write_text("b")
+    assert tmp_path / "b" not in ledger
+    assert len(calls) == first + 1
+    assert calls[-1] == tmp_path
+
+
+@pytest.mark.spec("CONFL-09")
+def test_an_unlistable_directory_compares_by_name_only(tmp_path, monkeypatch):
+    (tmp_path / "moved").write_text("x")
+    os.link(tmp_path / "moved", tmp_path / "other")
+    ledger = RunLedger(dry_run=False)
+    ledger.record(tmp_path / "moved")
+
+    def refuse(path):
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(os, "listdir", refuse)
+    assert tmp_path / "other" not in ledger
+
+
+@pytest.mark.spec("CONFL-09")
+def test_a_recorded_entry_that_is_gone_matches_nothing(tmp_path):
+    (tmp_path / "GONE").write_text("x")
+    ledger = RunLedger(dry_run=False)
+    ledger.record(tmp_path / "gone")
+    assert tmp_path / "GONE" not in ledger
+
+
+@pytest.mark.spec("CONFL-09")
+def test_a_directory_of_the_run_that_is_not_a_tree_does_not_cover_its_content(
+    tmp_path,
+):
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "f").write_text("x")
+    os.rename(tmp_path / "d", tmp_path / "D")
+    ledger = RunLedger(dry_run=False)
+    ledger.record(tmp_path / "D")
+    assert tmp_path / "D" / "f" not in ledger
+
+
+@pytest.mark.spec("CONFL-09")
+def test_content_of_a_tree_of_the_run_under_another_name(tmp_path, monkeypatch):
+    (tmp_path / "TREE" / "sub").mkdir(parents=True)
+    (tmp_path / "TREE" / "sub" / "f").write_text("x")
+    ledger = RunLedger(dry_run=False)
+    ledger.record_tree(tmp_path / "tree")
+    monkeypatch.setattr(  # as a destination ignoring letter case
+        ledger_module, "_same_entry", lambda a, b: str(a).lower() == str(b).lower()
+    )
+    assert tmp_path / "TREE" / "sub" / "f" in ledger
+
+
+@pytest.mark.spec("CONFL-09", "DRY-02")
+def test_a_dry_run_ledger_knows_names_as_written(tmp_path):
+    (tmp_path / "moved").write_text("x")
+    os.link(tmp_path / "moved", tmp_path / "MOVED")
+    ledger = RunLedger(dry_run=True)
+    ledger.record(tmp_path / "moved", source=tmp_path / "moved")
+    assert tmp_path / "MOVED" not in ledger
 
 
 @pytest.mark.spec("CONFL-09")

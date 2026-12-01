@@ -53,8 +53,6 @@ SYNC_BATCH_MAX_BYTES = 512 * 1024 * 1024
 
 OUTSIDE_LINKS_MODES = ("leave", "move")
 
-CREATED_IN_THIS_RUN = "Would overwrite an entry created earlier in this run"
-
 
 def normalize_path(path) -> Path:
     """Resolve the parent directory but keep the final component as-is.
@@ -545,7 +543,8 @@ class CrossFilesystemMover:
             except FileNotFoundError:
                 continue
             if dest in self.ledger:
-                conflicts.append(DestinationConflict(dest, CREATED_IN_THIS_RUN))
+                reason = self.ledger.conflict_reason(dest)
+                conflicts.append(DestinationConflict(dest, reason))
                 continue
             existing.append((dest, dest_st))
         for conflict in conflicts:

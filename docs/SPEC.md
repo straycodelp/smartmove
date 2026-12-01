@@ -190,7 +190,8 @@ Every option the command accepts, with the rules that define it.
 - **CONFL-09** An entry created by the same run (moved there, or a backup) is
   never replaced and never used as a backup name, whatever the options: such a
   conflict is skipped. This holds under any of its names: where the
-  destination ignores letter case, `Photo` and `photo` are one entry.
+  destination ignores letter case, `Photo` and `photo` are one entry. The
+  warning says to rename one and move it again.
 - **CONFL-10** Source and destination that are the same file (another link of
   the same inode) are a conflict, never a replacement.
 

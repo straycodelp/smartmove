@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 
 from smartmove.core import filesystem as fs_module
-from smartmove.core.filesystem import CREATED_IN_THIS_RUN, CrossFilesystemMover
-from smartmove.core.ledger import RunLedger
+from smartmove.core.filesystem import CrossFilesystemMover
+from smartmove.core.ledger import CREATED_IN_THIS_RUN, RunLedger
 from smartmove.core.policy import ConflictPolicy
 
 EIO = OSError(errno.EIO, "I/O error")

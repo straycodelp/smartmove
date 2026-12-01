@@ -15,7 +15,9 @@ from __future__ import annotations
 import itertools
 import os
 import shutil
+import subprocess
 import uuid
+from pathlib import Path
 
 import pytest
 from conftest import LoopFilesystems
@@ -35,7 +37,12 @@ from scenarios.test_matrix import (
     run_smv,
 )
 
-from smartmove.core.filesystem import CREATED_IN_THIS_RUN
+from smartmove.core.ledger import (
+    CREATED_IN_THIS_RUN,
+    SAME_NAME_THERE,
+    RunLedger,
+)
+from smartmove.core.mover import FileMover
 
 pytestmark = pytest.mark.skipif(os.geteuid() != 0, reason="loop devices need root")
 
@@ -232,7 +239,8 @@ def test_names_differing_only_in_case_never_replace_each_other(
     assert _case_contents(src_base, dst_base) == ["lower", "upper"]
     assert (dst_base / "tree" / "Photo").read_text() == "upper"  # name order
     assert (src_base / "tree" / "photo").read_text() == "lower"
-    assert report.skipped == [(dst_base / "tree" / "photo", CREATED_IN_THIS_RUN)]
+    reason = SAME_NAME_THERE if dest_dir_exists else CREATED_IN_THIS_RUN
+    assert report.skipped == [(dst_base / "tree" / "photo", reason)]
     assert report.exit_code == 2
 
 
@@ -254,5 +262,93 @@ def test_sources_differing_only_in_case_never_replace_each_other(
     assert _case_contents(src_base, dst_base) == ["lower", "upper"]
     assert (dst_base / "Photo").read_text() == "upper"
     assert (src_base / "two" / "photo").read_text() == "lower"
-    assert [reason for _, reason in report.skipped] == [CREATED_IN_THIS_RUN]
+    assert [reason for _, reason in report.skipped] == [SAME_NAME_THERE]
     assert report.exit_code == 2
+
+
+@pytest.mark.spec("CONFL-04", "CONFL-09")
+@pytest.mark.parametrize("src_type", ["ext4", "vfat"], ids=["cross-fs", "same-fs"])
+def test_force_replaces_an_existing_file_named_in_another_case(
+    mounts, monkeypatch, src_type
+):
+    src_base, dst_base = _bases(mounts, src_type, "vfat")
+    (src_base / "Photo").write_text("new")
+    (dst_base / "photo").write_text("old")
+
+    argv = ["-f", "-q", "--no-progress", str(src_base / "Photo"), str(dst_base)]
+    report = run_smv(argv, "", monkeypatch)
+
+    assert report.exit_code == 0
+    assert (dst_base / "photo").read_text() == "new"
+    assert _case_contents(src_base, dst_base) == ["new"]
+
+
+@pytest.mark.spec("CONFL-09", "SAFE-06")
+def test_after_replacing_through_another_name_the_run_keeps_that_file(
+    mounts, monkeypatch
+):
+    src_base, dst_base = _bases(mounts, "ext4", "vfat")
+    (src_base / "tree").mkdir()
+    (src_base / "tree" / "Photo").write_text("upper")
+    (src_base / "tree" / "photo").write_text("lower")
+    (dst_base / "tree").mkdir()
+    (dst_base / "tree" / "photo").write_text("old")
+
+    argv = ["-f", "-q", "--no-progress", str(src_base / "tree"), str(dst_base)]
+    report = run_smv(argv, "", monkeypatch)
+
+    assert (dst_base / "tree" / "photo").read_text() == "upper"
+    assert (src_base / "tree" / "photo").read_text() == "lower"
+    assert [reason for _, reason in report.skipped] == [SAME_NAME_THERE]
+
+
+@pytest.mark.spec("CONFL-09", "SAFE-06", "OPER-02")
+@pytest.mark.parametrize("src_type", ["ext4", "vfat"], ids=["cross-fs", "same-fs"])
+def test_directories_differing_only_in_case_never_replace_each_others_files(
+    mounts, monkeypatch, src_type
+):
+    src_base, dst_base = _bases(mounts, src_type, "vfat")
+    for name, content in (("one/Dir/f", "upper"), ("two/dir/f", "lower")):
+        (src_base / name).parent.mkdir(parents=True)
+        (src_base / name).write_text(content)
+
+    argv = ["-f", "-q", "--no-progress"]
+    argv += [str(src_base / "one" / "Dir"), str(src_base / "two" / "dir")]
+    report = run_smv([*argv, str(dst_base)], "", monkeypatch)
+
+    assert _case_contents(src_base, dst_base) == ["lower", "upper"]
+    assert report.exit_code == 2
+
+
+@pytest.mark.spec("CONFL-09", "SAFE-06")
+def test_a_short_name_alias_never_replaces_the_long_name(mounts, monkeypatch):
+    src_base, dst_base = _bases(mounts, "ext4", "vfat")
+    (src_base / "tree").mkdir()
+    (src_base / "tree" / "LongFileName.txt").write_text("long")
+    (src_base / "tree" / "longfi~1.txt").write_text("short")
+
+    argv = ["-f", "-q", "--no-progress", str(src_base / "tree"), str(dst_base)]
+    run_smv(argv, "", monkeypatch)
+
+    assert _case_contents(src_base, dst_base) == ["long", "short"]
+
+
+@pytest.mark.spec("CONFL-09", "SAFE-06")
+def test_protection_does_not_depend_on_inode_numbers(mounts, monkeypatch):
+    """FAT inode numbers change when the kernel drops its caches"""
+    src_base, dst_base = _bases(mounts, "ext4", "vfat")
+    for name, content in (("one/Photo", "upper"), ("two/photo", "lower")):
+        (src_base / name).parent.mkdir()
+        (src_base / name).write_text(content)
+    ledger = RunLedger(dry_run=False)
+    first = FileMover(src_base / "one" / "Photo", dst_base / "Photo", ledger=ledger)
+    assert first.move()
+    subprocess.run(["sync", "-f", str(dst_base)], check=True)
+    Path("/proc/sys/vm/drop_caches").write_text("2")
+
+    second = FileMover(
+        src_base / "two" / "photo", dst_base / "photo", force=True, ledger=ledger
+    )
+    second.move()
+
+    assert _case_contents(src_base, dst_base) == ["lower", "upper"]

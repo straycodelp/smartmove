@@ -9,16 +9,25 @@ Like mv(1): "will not overwrite just-created".
 
 Paths are compared as given, so callers must use normalized destination paths
 (see filesystem.normalize_path); entries derived from them stay normalized.
-In a real run an entry is also known by its identity on disk, so another name
-of it (a name differing only in case on FAT, a hardlink) is never replaced.
+A destination may answer to several names (letter case or short names on FAT).
+In a real run an entry of the run is also recognised under such a name, by
+comparing both names on disk at the time of the check: inode numbers are not
+stable on FAT, so none is remembered.
 """
 
 from __future__ import annotations
 
 import os
+from itertools import takewhile
 from pathlib import Path
 
 from smartmove.core import scanner
+
+CREATED_IN_THIS_RUN = "Would overwrite an entry created earlier in this run"
+SAME_NAME_THERE = (
+    "Same name at the destination as an entry of this run (letter case?): "
+    "rename it and move it again"
+)
 
 
 class RunLedger:
@@ -36,8 +45,8 @@ class RunLedger:
         self._virtual_trees: dict[Path, Path] = {}  # renamed dir -> source dir
         self._entries: set[Path] = set()
         self._trees: set[Path] = set()  # directories whose whole content is new
-        self._entry_ids: set = set()  # (st_dev, st_ino) of entries, real runs only
-        self._tree_ids: set = set()
+        self._by_name: dict[str, set] = {}  # case-folded name -> entries, trees
+        self._listings: dict[Path, set] = {}  # directory -> names it lists
         # Planned (source, destination) of every source of the CLI call, so a
         # hardlink living inside another source goes to that source's place
         self._plan: list[tuple[Path, Path]] = []
@@ -80,7 +89,7 @@ class RunLedger:
         self._entries.add(Path(path))
         if source is not None:  # only dry runs pass one
             self._virtual[Path(path)] = Path(source)
-        self._remember_identity(path, self._entry_ids)
+        self._index(Path(path))
 
     def record_tree(self, path: Path, source=None) -> None:
         """A directory created (or renamed in) by this run, with all its content.
@@ -89,16 +98,10 @@ class RunLedger:
         self._trees.add(Path(path))
         if source is not None:  # only dry runs pass one
             self._virtual_trees[Path(path)] = Path(source)
-        self._remember_identity(path, self._tree_ids)
+        self._index(Path(path))
 
-    def _remember_identity(self, path, ids: set) -> None:
-        if self.dry_run:
-            return  # nothing exists yet
-        try:
-            st = os.lstat(path)
-        except OSError:
-            return  # the path is still recorded
-        ids.add((st.st_dev, st.st_ino))
+    def _index(self, path: Path) -> None:
+        self._by_name.setdefault(path.name.casefold(), set()).add(path)
 
     # -- filesystem view ---------------------------------------------------
 
@@ -134,26 +137,55 @@ class RunLedger:
 
     def __contains__(self, path) -> bool:
         path = Path(path)
+        if self._as_written(path):
+            return True
+        return not self.dry_run and self._under_another_name(path)
+
+    def conflict_reason(self, path) -> str:
+        """Why an entry in the ledger is not replaced"""
+        return CREATED_IN_THIS_RUN if self._as_written(Path(path)) else SAME_NAME_THERE
+
+    def _as_written(self, path: Path) -> bool:
         if path in self._entries or path in self._trees:
             return True
-        if any(parent in self._trees for parent in path.parents):
-            return True
-        return not self.dry_run and self._known_on_disk(path)
+        return any(parent in self._trees for parent in path.parents)
 
-    def _known_on_disk(self, path: Path) -> bool:
-        """The entry at path, or a directory holding it, was created by this run"""
-        try:
-            st = os.lstat(path)
-        except OSError:
+    # -- other names -------------------------------------------------------
+
+    def _under_another_name(self, path: Path) -> bool:
+        """The existing entry at path is, or lies in, one the run created"""
+        if not os.path.lexists(path):
             return False  # nothing there to replace
-        identity = (st.st_dev, st.st_ino)
-        if identity in self._entry_ids or identity in self._tree_ids:
-            return True
-        for parent in path.parents:
-            try:
-                st = os.stat(parent)
-            except OSError:
-                return False  # pragma: no mutate (race only: lstat resolved them)
-            if (st.st_dev, st.st_ino) in self._tree_ids:
+        # up to "/", which has no name
+        for component in takewhile(lambda p: p.name, (path, *path.parents)):
+            others = self._candidates(component)
+            if component != path:  # above, only a tree makes the content new
+                others = [other for other in others if other in self._trees]
+            if any(_same_entry(component, other) for other in others):
                 return True
+        return False
+
+    def _candidates(self, path: Path):
+        """Entries of the run that path could be another name of: those with the
+        same name in any case; all of them if its directory does not list it
+        (a FAT short name)"""
+        if self._listed(path):
+            return self._by_name.get(path.name.casefold(), ())
+        return self._entries | self._trees
+
+    def _listed(self, path: Path) -> bool:
+        names = self._listings.get(path.parent)
+        if names is None or path.name not in names:
+            try:
+                names = set(os.listdir(path.parent))
+            except OSError:
+                return True  # cannot list: nothing to compare with
+            self._listings[path.parent] = names
+        return path.name in names
+
+
+def _same_entry(path: Path, other: Path) -> bool:
+    try:
+        return os.path.samestat(os.lstat(path), os.lstat(other))
+    except OSError:
         return False
