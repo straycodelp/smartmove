@@ -121,7 +121,8 @@ Every option the command accepts, with the rules that define it.
   modification time. FIFOs and devices keep permission bits, owner, group,
   times and (devices) major/minor numbers.
 - **META-04** Without root, owner and group cannot be preserved for entries
-  owned by someone else: a warning is shown and the move goes on.
+  owned by someone else: a warning is shown and the move goes on. Where they
+  are not preserved, setuid and setgid are dropped from files.
 - **META-05** Not preserved: change time (ctime), birth time, file flags
   (`chattr`), extended attributes of directories and sparseness (sparse files
   are written out in full).
@@ -135,7 +136,8 @@ Every option the command accepts, with the rules that define it.
   The same entry seen through two paths (e.g. a bind mount) counts once.
 - **LINK-02** Across filesystems, inside links of one group are recreated as
   links of one new file, all or nothing: if any of them cannot be placed, none
-  of the group's entries is moved.
+  of the group's entries is moved. Two links that would get the same name are
+  such a case.
 - **LINK-03** On the same filesystem every link is renamed on its own and stays
   a link of the same file wherever it ends up (nothing is copied, so the link
   cannot break).
@@ -287,10 +289,11 @@ Every option the command accepts, with the rules that define it.
 - **EXIT-03** 1: something failed, the run could not start, or a usage or
   operand error (OPER-06) occurred. With several sources the worst status wins
   (1 over 2 over 0).
-- **EXIT-04** Interrupted by SIGINT or SIGTERM: SAFE-06 and SAFE-07 hold, no
-  further source is started, the summary (or the JSON document, status
-  `interrupted`) is printed for what was done, and the exit status is 130 for
-  SIGINT, 143 for SIGTERM.
+- **EXIT-04** Interrupted by SIGINT, SIGTERM or SIGHUP (unless SIGHUP is
+  ignored, as under `nohup`): SAFE-06 and SAFE-07 hold, no further source is
+  started, the summary (or the JSON document, status `interrupted`) is printed
+  for what was done, and the exit status is 130 for SIGINT, 143 for SIGTERM,
+  129 for SIGHUP.
 
 ## 12. Environment (ENV)
 

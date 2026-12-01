@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import stat
-from datetime import datetime
 from pathlib import Path
 
 from smartmove.core.filesystem import CrossFilesystemMover, normalize_path
@@ -14,6 +13,7 @@ from smartmove.core.merge import CrossDeviceRename, SameFilesystemMove
 from smartmove.core.policy import ConflictPolicy
 from smartmove.core.report import MoveReport
 from smartmove.utils import DirectoryManager
+from smartmove.utils.output import print_stamped
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +121,7 @@ class FileMover:
 
     def _print_line(self, message):
         if not self.quiet:
-            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S,%f")[:-3]
-            print(f"{timestamp} - {message}")
+            print_stamped(message)
 
     def _print_action(self, message):
         """One line per action, with -v only (OUT-02)"""

@@ -57,6 +57,7 @@ may change behaviour.
 - Files could be written through symlinks in the destination tree, possibly
   outside DEST.
 - `.` or `..` as a source moved its content into DEST itself or above it.
+- Without root, a setuid file of another user became setuid to whoever moved it.
 
 ## [0.3.0] - 2026-06-07
 

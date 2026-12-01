@@ -177,7 +177,7 @@ def configure_logging(args, parser) -> None:
 
 
 class Interrupted(BaseException):
-    """SIGINT/SIGTERM: a BaseException, so no `except Exception` swallows it and
+    """SIGINT/SIGTERM/SIGHUP: a BaseException, so no `except Exception` swallows it and
     every `finally` cleans up on the way out (EXIT-04, SAFE-06, SAFE-07)"""
 
     def __init__(self, signum: int):
@@ -191,10 +191,10 @@ def _raise_interrupted(signum, frame):
 
 @contextmanager
 def interruptible():
-    previous = {
-        sig: signal.signal(sig, _raise_interrupted)
-        for sig in (signal.SIGINT, signal.SIGTERM)
-    }
+    signals = [signal.SIGINT, signal.SIGTERM]
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:  # nohup goes on
+        signals.append(signal.SIGHUP)
+    previous = {sig: signal.signal(sig, _raise_interrupted) for sig in signals}
     try:
         yield
     finally:

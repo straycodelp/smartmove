@@ -18,7 +18,6 @@ import logging
 import os
 import shutil
 import stat
-from datetime import datetime
 from pathlib import Path
 
 from smartmove.core import scanner
@@ -43,6 +42,7 @@ from smartmove.core.transfer import (
     undo_commit,
 )
 from smartmove.utils import ProgressReporter
+from smartmove.utils.output import print_stamped
 
 logger = logging.getLogger(__name__)
 
@@ -184,8 +184,7 @@ class CrossFilesystemMover:
     def _print_action(self, message):
         """One line per action, with -v only (OUT-02)"""
         if self.verbose and not self.quiet:
-            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S,%f")[:-3]
-            print(f"{timestamp} - {message}")
+            print_stamped(message)
 
     def _find_mount_point(self, path):
         return scanner.find_mount_point(path)
@@ -545,6 +544,11 @@ class CrossFilesystemMover:
         Returns the destinations the policy allows to replace, or None when the
         group must not be moved (conflict, declined, or already up to date).
         """
+        dests = [dest for _, dest in pairs]
+        if len(set(dests)) < len(dests):  # one name would swallow the other
+            twice = next(dest for dest in dests if dests.count(dest) > 1)
+            self._skip(DestinationConflict(twice, "Two links would get the same name"))
+            return None
         conflicts, existing = [], []
         for _, dest in pairs:
             try:

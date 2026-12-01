@@ -132,14 +132,23 @@ def sync_filesystem(path: Path, fd: int) -> None:
         raise OSError(err, f"syncfs failed: {os.strerror(err)}", str(path))
 
 
-def apply_ownership(path: Path, st: os.stat_result) -> None:
+def apply_ownership(path: Path, st: os.stat_result) -> bool:
     """Owner and group of st on path itself (never a symlink's target); warn
-    when not permitted"""
+    and return False when not permitted"""
     try:
         os.lchown(path, st.st_uid, st.st_gid)
     except PermissionError:
         hint = " - run with sudo for full preservation" if os.geteuid() != 0 else ""
         logger.warning(f"Could not preserve ownership for {path}{hint}")
+        return False
+    return True
+
+
+def _mode_for(st: os.stat_result, owned: bool) -> int:
+    """setuid and setgid lend the owner's identity: without the owner and group
+    they would lend someone else's (META-04)"""
+    mode = stat.S_IMODE(st.st_mode)
+    return mode if owned else mode & ~(stat.S_ISUID | stat.S_ISGID)
 
 
 def _same_content_identity(before: os.stat_result, after: os.stat_result) -> bool:
@@ -174,9 +183,15 @@ def copy_regular(source: Path, temp: Path, source_st: os.stat_result) -> None:
     """
     os.close(_create_private(temp))
     shutil.copyfile(source, temp)
-    apply_ownership(temp, source_st)
-    shutil.copystat(source, temp)
+    _copy_metadata(source, temp, source_st)
     _check_copy(source, temp, source_st)
+
+
+def _copy_metadata(source: Path, temp: Path, source_st: os.stat_result) -> None:
+    owned = apply_ownership(temp, source_st)
+    shutil.copystat(source, temp)
+    if not owned:
+        os.chmod(temp, _mode_for(source_st, owned))
 
 
 def _check_copy(source: Path, temp: Path, source_st: os.stat_result) -> None:
@@ -209,8 +224,7 @@ def copy_regular_hashing(source: Path, temp: Path, source_st: os.stat_result) ->
         while chunk := src.read(HASH_CHUNK):
             digest.update(chunk)
             dst.write(chunk)
-    apply_ownership(temp, source_st)
-    shutil.copystat(source, temp)
+    _copy_metadata(source, temp, source_st)
     _check_copy(source, temp, source_st)
     return digest.digest()
 
@@ -243,8 +257,8 @@ def copy_special(source: Path, temp: Path, source_st: os.stat_result) -> None:
             raise PermissionError(
                 e.errno, "Recreating device nodes requires root", str(source)
             ) from e
-    apply_ownership(temp, source_st)
-    os.chmod(temp, stat.S_IMODE(source_st.st_mode))
+    owned = apply_ownership(temp, source_st)
+    os.chmod(temp, _mode_for(source_st, owned))
     _copy_times(temp, source_st)
 
 
