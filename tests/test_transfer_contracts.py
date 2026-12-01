@@ -68,6 +68,42 @@ def test_parent_that_is_a_file_names_the_parent(tmp_path):
 
 
 @pytest.mark.spec("CONFL-01")
+def test_parent_that_is_a_symlink_loop_is_not_a_directory(tmp_path):
+    os.symlink("loop", tmp_path / "loop")
+    error = _conflict(lambda: check_destination(tmp_path / "loop" / "new", force=True))
+    assert (error.path, error.reason, error.forceable) == (
+        tmp_path / "loop",
+        "Destination parent is not a directory",
+        False,
+    )
+
+
+@pytest.mark.spec("CONFL-01", "SAFE-08")
+@pytest.mark.parametrize("deeper", ["", "x", "x/y"])
+def test_below_the_root_a_symlink_to_a_directory_is_not_a_parent(tmp_path, deeper):
+    (tmp_path / "elsewhere" / "x").mkdir(parents=True)
+    (tmp_path / "root").mkdir()
+    os.symlink(tmp_path / "elsewhere", tmp_path / "root" / "link")
+    dest = tmp_path / "root" / "link" / deeper / "new"
+    error = _conflict(
+        lambda: check_destination(dest, force=True, root=tmp_path / "root")
+    )
+    assert (error.path, error.reason) == (
+        tmp_path / "root" / "link",
+        "Destination parent is not a directory",
+    )
+
+
+@pytest.mark.spec("OPER-01")
+def test_above_the_root_a_symlink_to_a_directory_is_followed(tmp_path):
+    (tmp_path / "real" / "root" / "sub").mkdir(parents=True)
+    os.symlink(tmp_path / "real", tmp_path / "link")
+    root = tmp_path / "link" / "root"
+    check_destination(root / "sub" / "missing" / "new", force=True, root=root)
+    check_destination(root / "new", force=True, root=root)
+
+
+@pytest.mark.spec("CONFL-01")
 def test_directory_in_the_way_is_never_forceable(tmp_path):
     (tmp_path / "d").mkdir()
     error = _conflict(lambda: check_destination(tmp_path / "d", force=True))

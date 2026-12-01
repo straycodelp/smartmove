@@ -54,6 +54,11 @@ may change behaviour.
 - Under sudo, `-p` gave only the deepest created directory to the invoking
   user; its new parents stayed owned by root. Without sudo, created directories
   lost the group of a setgid parent.
+- Across filesystems, a hardlink could be written through a symlink in the
+  destination tree, possibly outside DEST; a symlink loop there stopped the
+  run.
+- Across filesystems, entries were handled in directory order, so name clashes
+  (backups) could end differently from run to run.
 
 ## [0.3.0] - 2026-06-07
 

@@ -521,7 +521,9 @@ class CrossFilesystemMover:
         for _, dest in pairs:
             try:
                 # structural conflicts only; the ledger is the dry-run view
-                check_destination(dest, force=True, view=self.ledger)
+                check_destination(
+                    dest, force=True, view=self.ledger, root=self.dest_path
+                )
                 dest_st = self.ledger.lstat(dest)
             except DestinationConflict as conflict:
                 conflicts.append(conflict)
@@ -673,8 +675,10 @@ class CrossFilesystemMover:
                 dirs[:] = []
                 continue
             real_dirs = [d for d in dirs if not (root_path / d).is_symlink()]
-            entries = files + [d for d in dirs if d not in real_dirs]
-            dirs[:] = real_dirs
+            # name order, as on the same filesystem: the outcome of name
+            # clashes (backups, CONFL-09) must not depend on readdir order
+            entries = sorted(files + [d for d in dirs if d not in real_dirs])
+            dirs[:] = sorted(real_dirs)
             dest_dir = self.dest_path / root_path.relative_to(self.source_path)
             for name in entries:
                 source = root_path / name

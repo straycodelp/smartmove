@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from smartmove.core import filesystem as fs_module
-from smartmove.core.filesystem import CrossFilesystemMover
+from smartmove.core.filesystem import CREATED_IN_THIS_RUN, CrossFilesystemMover
 from smartmove.core.ledger import RunLedger
 from smartmove.core.policy import ConflictPolicy
 
@@ -425,6 +425,69 @@ def test_every_conflict_of_a_group_is_reported(cross_fs):
         (dst / "b", "Cannot replace a directory"),
     ]
     assert (src / "a").exists() and (src / "b").exists()
+
+
+@pytest.mark.spec("CONFL-01", "LINK-02")
+def test_a_group_member_under_a_symlink_loop_is_a_conflict(cross_fs):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"b/f": "group", "c/d/.keep": "", "plain": "p"})
+    os.link(src / "b" / "f", src / "c" / "d" / "f")
+    (dst / "c").mkdir(parents=True)
+    os.symlink("d", dst / "c" / "d")  # resolving it loops
+
+    mover = _mover(src, dst)
+    assert mover.move_directory() is False
+
+    reason = "Destination parent is not a directory"
+    non_dir = "Cannot replace a non-directory with a directory"
+    assert sorted(mover.report.skipped) == [
+        (dst / "c" / "d", non_dir),
+        (dst / "c" / "d", reason),
+    ]
+    assert mover.report.failed == []
+    assert (src / "b" / "f").exists() and (src / "c" / "d" / "f").exists()
+    assert (dst / "plain").read_text() == "p" and not (src / "plain").exists()
+
+
+@pytest.mark.spec("CONFL-01", "LINK-02", "SAFE-08")
+def test_a_group_is_never_written_through_a_destination_symlink(cross_fs):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {"g": "group", "b/a/.keep": ""})
+    os.link(src / "g", src / "b" / "a" / "f")
+    (dst / "b").mkdir(parents=True)
+    (dst_base / "elsewhere").mkdir()
+    os.symlink(dst_base / "elsewhere", dst / "b" / "a")
+
+    mover = _mover(src, dst)
+    mover.move_directory()
+
+    assert (dst / "b" / "a", "Destination parent is not a directory") in (
+        mover.report.skipped
+    )
+    assert list((dst_base / "elsewhere").iterdir()) == []
+    assert (src / "g").exists() and (src / "b" / "a" / "f").exists()
+
+
+@pytest.mark.spec("CONFL-05", "CONFL-09")
+@pytest.mark.parametrize("created", [("a", "a~"), ("a~", "a")])
+def test_entries_are_moved_in_name_order_whatever_the_directory_order(
+    cross_fs, created
+):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    src.mkdir()
+    for name in created:
+        (src / name).write_text(f"new {name}")
+    _tree(dst, {"a": "old"})
+
+    mover = _mover(src, dst, policy=ConflictPolicy(backup=True))
+    mover.move_directory()
+
+    assert mover.report.skipped == [(dst / "a~", CREATED_IN_THIS_RUN)]
+    assert (dst / "a").read_text() == "new a"
+    assert (dst / "a~").read_text() == "old"
 
 
 @pytest.mark.spec("CONFL-09")

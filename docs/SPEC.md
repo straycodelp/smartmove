@@ -164,9 +164,11 @@ Every option the command accepts, with the rules that define it.
 - **CONFL-01** A directory is never replaced by a non-directory, nor a
   non-directory by a directory, whatever the options: that entry (with its
   subtree) is skipped. The same applies when a parent of the destination
-  path is not a directory.
+  path is not a directory; below DEST a symlink is not one, even to a
+  directory, and is never followed.
 - **CONFL-02** Moving a directory onto an existing directory merges them: each
-  entry is handled by the rules of this section.
+  entry is handled by the rules of this section, in name order within each
+  directory.
 - **CONFL-03** An existing destination file (any non-directory) is, by
   default, skipped with a warning that suggests `--force`.
 - **CONFL-04** `-f`: it is replaced.

@@ -47,12 +47,14 @@ def temp_path_in(directory: Path) -> Path:
     return directory / f"{TEMP_PREFIX}{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp"
 
 
-def check_destination(dest: Path, force: bool, view=os) -> None:
+def check_destination(dest: Path, force: bool, view=os, root=None) -> None:
     """Raise DestinationConflict if dest must not be (re)placed.
 
     `view` provides stat/lstat; a dry run passes its virtual view (DRY-02).
+    `root` is the destination of the move: from there down every existing
+    parent must be a real directory, as for the walk (SAFE-08).
     """
-    _check_nearest_ancestor(dest.parent, view)
+    _check_parents(dest.parent, view, root)
     try:
         st = view.lstat(dest)
     except FileNotFoundError:
@@ -61,6 +63,25 @@ def check_destination(dest: Path, force: bool, view=os) -> None:
         raise DestinationConflict(dest, "Cannot replace a directory")
     if not force:
         raise DestinationConflict(dest, "Destination exists", True)
+
+
+def _check_parents(parent: Path, view, root) -> None:
+    """Above root symlinks to directories are followed, as by mv; from root
+    down they are not: checked top-down, so no lstat crosses one"""
+    if root is None or not (parent == root or root in parent.parents):
+        _check_nearest_ancestor(parent, view)
+        return
+    _check_nearest_ancestor(root.parent, view)
+    inner = [p for p in (parent, *parent.parents) if p == root or root in p.parents]
+    for component in reversed(inner):
+        try:
+            st = view.lstat(component)
+        except FileNotFoundError:
+            return  # created later, under real directories
+        if not stat.S_ISDIR(st.st_mode):
+            raise DestinationConflict(
+                component, "Destination parent is not a directory"
+            )
 
 
 def _check_nearest_ancestor(ancestor: Path, view) -> None:
@@ -76,6 +97,10 @@ def _check_nearest_ancestor(ancestor: Path, view) -> None:
             if _lexists(view, ancestor) or ancestor.parent == ancestor:
                 break
             ancestor = ancestor.parent
+        except OSError as e:
+            if e.errno != errno.ELOOP:
+                raise
+            break  # a symlink loop
     raise DestinationConflict(ancestor, "Destination parent is not a directory")
 
 
