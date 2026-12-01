@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions: [Semantic Versioning](https://semver.org/); before 1.0 a minor version
 may change behaviour.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-01
 
 ### Added
 
@@ -54,13 +54,8 @@ may change behaviour.
 - Under sudo, `-p` gave only the deepest created directory to the invoking
   user; its new parents stayed owned by root. Without sudo, created directories
   lost the group of a setgid parent.
-- Across filesystems, a hardlink could be written through a symlink in the
-  destination tree, possibly outside DEST; a symlink loop there stopped the
-  run.
-- Across filesystems, entries were handled in directory order, so name clashes
-  (backups) could end differently from run to run.
-- Across filesystems, with `-b`, a hardlink group with links `NAME` and `NAME~`
-  was skipped (its backup took `NAME~`), while `--dry-run` reported it moved.
+- Files could be written through symlinks in the destination tree, possibly
+  outside DEST.
 
 ## [0.3.0] - 2026-06-07
 
@@ -88,6 +83,6 @@ may change behaviour.
 - Python package with `core` and `utils` modules; imports changed.
 - `-v` disables the progress bar.
 
-[0.4.0]: https://github.com/straycodelp/smartmove/compare/v0.3.0...HEAD
+[0.4.0]: https://github.com/straycodelp/smartmove/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/straycodelp/smartmove/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/straycodelp/smartmove/releases/tag/v0.2.0
