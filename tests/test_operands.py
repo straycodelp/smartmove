@@ -7,6 +7,8 @@ import subprocess
 import pytest
 from cli_runner import run_cli
 
+from smartmove.core.filesystem import normalize_path
+
 
 def _snapshot(*roots):
     return {
@@ -131,3 +133,59 @@ def test_a_directory_reaching_itself_through_a_bind_mount_is_refused(tmp_path):
         assert sorted(os.listdir(tmp_path / "fs" / "d" / "sub")) == []
     finally:
         subprocess.run(["umount", str(tmp_path / "view")], check=True)
+
+
+@pytest.mark.spec("OPER-01", "OPER-06")
+@pytest.mark.parametrize("name", ["X", "boxX", "dir.", "..."])
+def test_a_name_with_a_trailing_slash_is_an_ordinary_source(
+    cross_fs, monkeypatch, name
+):
+    src, dst = cross_fs
+    (src / name).mkdir()
+    (src / name / "f").write_text("f")
+    monkeypatch.chdir(src)
+
+    result = run_cli(f"{name}/", dst / "moved")
+
+    assert result.returncode == 0, result.stderr
+    assert (dst / "moved" / "f").read_text() == "f"
+
+
+@pytest.mark.spec("OPER-03")
+def test_t_merges_a_subdirectory_into_its_parent(tmp_path):
+    (tmp_path / "d" / "sub").mkdir(parents=True)
+    (tmp_path / "d" / "sub" / "f").write_text("f")
+
+    result = run_cli("-T", tmp_path / "d" / "sub", tmp_path / "d")
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "d" / "f").read_text() == "f"
+
+
+@pytest.mark.spec("OPER-06", "SAFE-06")
+def test_a_missing_source_does_not_stop_the_checks_of_the_next(cross_fs):
+    src, dst = cross_fs
+    (src / "in").mkdir()
+    (src / "in" / "f").write_text("new")
+    (dst / "keep").write_text("only copy")
+    (dst / "dir").mkdir()
+    (dst / "dir" / "keep").write_text("old")
+
+    result = run_cli(
+        "-f", src / "in" / "f", src / "missing", dst / "dir" / "keep", dst / "dir"
+    )
+
+    assert result.returncode == 1
+    assert "are the same file" in result.stderr
+    assert (src / "in" / "f").exists()
+
+
+@pytest.mark.spec("OPER-01")
+def test_normalize_path_applies_dot_dot_after_symlinks(tmp_path):
+    (tmp_path / "real" / "inner").mkdir(parents=True)
+    (tmp_path / "work").mkdir()
+    os.symlink(tmp_path / "real" / "inner", tmp_path / "work" / "link")
+    real = tmp_path.resolve() / "real"
+
+    assert normalize_path(tmp_path / "work" / "link" / "..") == real
+    assert normalize_path(tmp_path / "work" / "link" / ".." / "x") == real / "x"

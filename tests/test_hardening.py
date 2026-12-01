@@ -1,6 +1,7 @@
 """Privilege bits, printing, signals and clashing links."""
 
 import io
+import json
 import os
 import signal
 import stat
@@ -104,3 +105,47 @@ def test_two_links_that_would_get_one_name_are_not_merged(cross_fs, dry):
     assert "Two links would get the same name" in result.stderr
     assert (src / "x" / "f").exists() and (src / "y" / "f").exists()
     assert (dst / "f").read_text() == "old"
+
+
+@pytest.mark.spec("META-04")
+@pytest.mark.parametrize("owned", [True, False])
+def test_a_fifo_keeps_setuid_only_with_its_owner(cross_fs, monkeypatch, owned):
+    src, dst = cross_fs
+    os.mkfifo(src / "pipe")
+    os.chmod(src / "pipe", 0o6750)
+    if not owned:
+        _deny_chown(monkeypatch)
+
+    result = run_cli(src / "pipe", dst / "pipe")
+
+    assert result.returncode == 0, result.stderr
+    mode = stat.S_IMODE(os.lstat(dst / "pipe").st_mode)
+    assert mode == (0o6750 if owned else 0o750)
+
+
+@pytest.mark.spec("LINK-02", "CONFL-09")
+def test_the_clashing_name_is_reported(cross_fs):
+    src, dst = cross_fs
+    (src / "x").mkdir()
+    (src / "y").mkdir()
+    (src / "x" / "f").write_text("linked")
+    os.link(src / "x" / "f", src / "y" / "f")
+
+    result = run_cli("--json", src / "x" / "f", src / "y" / "f", dst)
+
+    assert json.loads(result.stdout)["moves"][0]["skipped"] == [
+        {"path": str(dst / "f"), "reason": "Two links would get the same name"}
+    ]
+
+
+@pytest.mark.spec("SAFE-03")
+def test_a_failed_flush_names_the_directory(cross_fs, monkeypatch):
+    src, dst = cross_fs
+    (src / "f").write_text("x")
+    monkeypatch.setattr(transfer, "_libc_syncfs", lambda fd: -1)
+
+    result = run_cli(src / "f", dst / "f")
+
+    assert result.returncode == 1
+    assert f"'{dst}'" in result.stderr
+    assert (src / "f").exists()

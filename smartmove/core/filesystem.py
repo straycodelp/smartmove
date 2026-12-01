@@ -544,11 +544,14 @@ class CrossFilesystemMover:
         Returns the destinations the policy allows to replace, or None when the
         group must not be moved (conflict, declined, or already up to date).
         """
-        dests = [dest for _, dest in pairs]
-        if len(set(dests)) < len(dests):  # one name would swallow the other
-            twice = next(dest for dest in dests if dests.count(dest) > 1)
-            self._skip(DestinationConflict(twice, "Two links would get the same name"))
-            return None
+        seen = set()
+        for _, dest in pairs:
+            if dest in seen:  # one name would swallow the other
+                self._skip(
+                    DestinationConflict(dest, "Two links would get the same name")
+                )
+                return None
+            seen.add(dest)
         conflicts, existing = [], []
         for _, dest in pairs:
             try:
@@ -577,8 +580,10 @@ class CrossFilesystemMover:
         """From here down to dest no symlink is followed: this move's
         destination, that of the other source dest lies in (LINK-06), or for an
         outside link the destination filesystem's root (LINK-05)"""
+        # pragma: no mutate start (a normalized DEST has no symlink above it)
         if dest == self.dest_path or self.dest_path in dest.parents:
             return self.dest_path
+        # pragma: no mutate end
         return self.ledger.planned_root(dest) or self.dest_root
 
     def _apply_policy(self, pairs, st, existing):

@@ -144,11 +144,10 @@ def apply_ownership(path: Path, st: os.stat_result) -> bool:
     return True
 
 
-def _mode_for(st: os.stat_result, owned: bool) -> int:
-    """setuid and setgid lend the owner's identity: without the owner and group
-    they would lend someone else's (META-04)"""
-    mode = stat.S_IMODE(st.st_mode)
-    return mode if owned else mode & ~(stat.S_ISUID | stat.S_ISGID)
+def _unprivileged(st: os.stat_result) -> int:
+    """st's mode without setuid and setgid: without the owner and group they
+    would lend someone else's identity (META-04)"""
+    return stat.S_IMODE(st.st_mode) & ~(stat.S_ISUID | stat.S_ISGID)
 
 
 def _same_content_identity(before: os.stat_result, after: os.stat_result) -> bool:
@@ -191,7 +190,7 @@ def _copy_metadata(source: Path, temp: Path, source_st: os.stat_result) -> None:
     owned = apply_ownership(temp, source_st)
     shutil.copystat(source, temp)
     if not owned:
-        os.chmod(temp, _mode_for(source_st, owned))
+        os.chmod(temp, _unprivileged(source_st))
 
 
 def _check_copy(source: Path, temp: Path, source_st: os.stat_result) -> None:
@@ -258,7 +257,8 @@ def copy_special(source: Path, temp: Path, source_st: os.stat_result) -> None:
                 e.errno, "Recreating device nodes requires root", str(source)
             ) from e
     owned = apply_ownership(temp, source_st)
-    os.chmod(temp, _mode_for(source_st, owned))
+    mode = stat.S_IMODE(source_st.st_mode) if owned else _unprivileged(source_st)
+    os.chmod(temp, mode)
     _copy_times(temp, source_st)
 
 

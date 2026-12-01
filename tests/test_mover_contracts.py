@@ -443,3 +443,15 @@ def test_other_sources_that_cannot_be_read_have_no_links(tmp_path):
     ledger.plan_move(tmp_path / "missing", tmp_path / "dest-missing")
     ledger.plan_move(tmp_path, tmp_path / "dest-all")  # readable, no such key
     assert ledger.links_in_other_sources((st.st_dev, 0), tmp_path / "f") == []
+
+
+@pytest.mark.spec("LINK-06", "CONFL-01")
+def test_the_planned_root_of_a_destination(tmp_path):
+    ledger = RunLedger(dry_run=False)
+    ledger.plan_move(tmp_path / "a", tmp_path / "dst" / "a")
+    ledger.plan_move(tmp_path / "b", tmp_path / "dst" / "b")
+    b = tmp_path / "dst" / "b"
+    assert ledger.planned_root(b) == b
+    assert ledger.planned_root(b / "sub" / "f") == b
+    assert ledger.planned_root(tmp_path / "dst") is None
+    assert ledger.planned_root(tmp_path / "elsewhere") is None

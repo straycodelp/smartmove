@@ -201,7 +201,7 @@ class RunLedger:
 def _name_key(name: str) -> str:
     """Equal for names FAT, NTFS or SMB read as one; candidates are then
     compared on disk, so matching too much is harmless"""
-    return name.rstrip(". ").casefold()
+    return name.rstrip(". ").casefold()  # pragma: no mutate (see above)
 
 
 def _same_entry(path: Path, other: Path) -> bool:

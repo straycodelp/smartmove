@@ -1204,3 +1204,13 @@ def test_a_link_in_another_source_never_goes_through_a_destination_symlink(
     assert (dst / "elsewhere" / "g").read_text() == "precious"
     assert (inside / "g").read_text() == "linked"
     assert result.returncode == 2
+
+
+@pytest.mark.spec("CONFL-01", "LINK-05")
+def test_an_outside_link_is_checked_from_the_root_of_the_destination_filesystem(
+    tree,
+):
+    src, dst = tree
+    mover = _mover(src, dst)
+    assert mover._root_of(dst / "sub" / "f") == dst
+    assert mover._root_of(dst.parent / "elsewhere" / "f") == mover.dest_root

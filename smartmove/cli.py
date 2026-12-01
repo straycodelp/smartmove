@@ -238,7 +238,7 @@ def check_operands(sources, dest, into_directory, create_parents):
     """Validate everything up front so that an invalid call moves nothing"""
     for source in sources:
         # "." or ".." would move the content into DEST itself, or above it
-        if source.rstrip("/").rsplit("/", 1)[-1] in ("", ".", ".."):
+        if source.rstrip("/").split("/")[-1] in ("", ".", ".."):
             raise OperandError(f"'{source}' cannot be moved: name it from its parent")
     seen = {}
     for source in sources:
