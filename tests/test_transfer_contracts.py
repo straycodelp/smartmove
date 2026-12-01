@@ -660,7 +660,8 @@ def test_temporary_names_are_short_and_recognisable(tmp_path):
     name = transfer.temp_path_in(tmp_path).name
     pattern = rf"{re.escape(transfer.TEMP_PREFIX)}{os.getpid()}-[0-9a-f]{{12}}\.tmp"
     assert re.fullmatch(pattern, name), name
-    assert transfer.temp_path_in(tmp_path) != transfer.temp_path_in(tmp_path)
+    first, second = transfer.temp_path_in(tmp_path), transfer.temp_path_in(tmp_path)
+    assert first != second
 
 
 class _ReadRecorder:
