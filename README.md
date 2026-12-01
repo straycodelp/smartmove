@@ -6,6 +6,9 @@ and on disk. Nothing is overwritten unless you ask.
 
 Full behaviour: [docs/SPEC.md](docs/SPEC.md).
 
+> **Under development:** known bugs can lose data. Do not use it on files you
+> have no copy of.
+
 ## Installation
 
 ```bash
