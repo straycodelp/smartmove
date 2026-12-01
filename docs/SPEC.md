@@ -169,7 +169,9 @@ Every option the command accepts, with the rules that define it.
   non-directory by a directory, whatever the options: that entry (with its
   subtree) is skipped. The same applies when a parent of the destination
   path is not a directory; below DEST a symlink is not one, even to a
-  directory, and is never followed.
+  directory, and is never followed. The same holds below the destination of
+  another source (LINK-06) and, for outside links (LINK-05), below the root of
+  the destination filesystem.
 - **CONFL-02** Moving a directory onto an existing directory merges them: each
   entry is handled by the rules of this section, in name order within each
   directory.

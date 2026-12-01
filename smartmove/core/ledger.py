@@ -18,12 +18,14 @@ stable on FAT, so none is remembered.
 from __future__ import annotations
 
 import os
+import re
 from itertools import takewhile
 from pathlib import Path
 
 from smartmove.core import scanner
 
 CREATED_IN_THIS_RUN = "Would overwrite an entry created earlier in this run"
+SHORT_NAME = re.compile(r"~[0-9]+(\.|$)")  # LONGFI~1.TXT
 SAME_NAME_THERE = (
     "Same name at the destination as an entry of this run (letter case?): "
     "rename it and move it again"
@@ -47,6 +49,8 @@ class RunLedger:
         self._trees: set[Path] = set()  # directories whose whole content is new
         self._by_name: dict[str, set] = {}  # case-folded name -> entries, trees
         self._listings: dict[Path, set] = {}  # directory -> names it lists
+        # Entries named like a FAT short name may be listed under a long one
+        self._short_named: set[Path] = set()
         # Planned (source, destination) of every source of the CLI call, so a
         # hardlink living inside another source goes to that source's place
         self._plan: list[tuple[Path, Path]] = []
@@ -73,6 +77,13 @@ class RunLedger:
                     self._scans[source] = scanner.SourceScan()
             links.extend(self._scans[source].groups.get(key, []))
         return links
+
+    def planned_root(self, dest: Path):
+        """Destination of the planned source that dest lies in, else None"""
+        for _source, planned in self._plan:
+            if dest == planned or planned in dest.parents:
+                return planned
+        return None
 
     def planned_destination(self, path: Path):
         """Destination of path if it lies inside a planned source, else None"""
@@ -101,7 +112,9 @@ class RunLedger:
         self._index(Path(path))
 
     def _index(self, path: Path) -> None:
-        self._by_name.setdefault(path.name.casefold(), set()).add(path)
+        self._by_name.setdefault(_name_key(path.name), set()).add(path)
+        if SHORT_NAME.search(path.name):
+            self._short_named.add(path)
 
     # -- filesystem view ---------------------------------------------------
 
@@ -166,11 +179,12 @@ class RunLedger:
         return False
 
     def _candidates(self, path: Path):
-        """Entries of the run that path could be another name of: those with the
-        same name in any case; all of them if its directory does not list it
-        (a FAT short name)"""
+        """Entries of the run that path could be another name of: those whose
+        name reads the same (case, trailing dots) or looks like a short name;
+        all of them if its directory does not list it"""
         if self._listed(path):
-            return self._by_name.get(path.name.casefold(), ())
+            same_name = self._by_name.get(_name_key(path.name), set())
+            return same_name | self._short_named
         return self._entries | self._trees
 
     def _listed(self, path: Path) -> bool:
@@ -182,6 +196,12 @@ class RunLedger:
                 return True  # cannot list: nothing to compare with
             self._listings[path.parent] = names
         return path.name in names
+
+
+def _name_key(name: str) -> str:
+    """Equal for names FAT, NTFS or SMB read as one; candidates are then
+    compared on disk, so matching too much is harmless"""
+    return name.rstrip(". ").casefold()
 
 
 def _same_entry(path: Path, other: Path) -> bool:

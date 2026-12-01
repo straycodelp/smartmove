@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from cli_runner import run_cli
 
 from smartmove.core import filesystem as fs_module
 from smartmove.core.filesystem import CrossFilesystemMover
@@ -1180,3 +1181,26 @@ def test_each_destination_filesystem_is_opened_before_it_is_written(tree, monkey
 
     assert events[:2] == ["open", "write"] and events.count("open") == 1
     assert mover._sync_fds == {}  # closed
+
+
+@pytest.mark.spec("CONFL-01", "SAFE-08", "LINK-06")
+@pytest.mark.parametrize("link", ["b", "b/sub"])
+def test_a_link_in_another_source_never_goes_through_a_destination_symlink(
+    cross_fs, link
+):
+    src, dst = cross_fs
+    (src / "a").mkdir()
+    (src / "a" / "f").write_text("linked")
+    inside = src / "b" / ("sub" if "/" in link else "")
+    inside.mkdir(parents=True)
+    os.link(src / "a" / "f", inside / "g")
+    (dst / "dst" / link).parent.mkdir(parents=True)
+    (dst / "elsewhere").mkdir()
+    (dst / "elsewhere" / "g").write_text("precious")
+    os.symlink(dst / "elsewhere", dst / "dst" / link)
+
+    result = run_cli("-f", src / "a", src / "b", dst / "dst")
+
+    assert (dst / "elsewhere" / "g").read_text() == "precious"
+    assert (inside / "g").read_text() == "linked"
+    assert result.returncode == 2

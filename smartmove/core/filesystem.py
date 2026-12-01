@@ -550,7 +550,7 @@ class CrossFilesystemMover:
             try:
                 # structural conflicts only; the ledger is the dry-run view
                 check_destination(
-                    dest, force=True, view=self.ledger, root=self.dest_path
+                    dest, force=True, view=self.ledger, root=self._root_of(dest)
                 )
                 dest_st = self.ledger.lstat(dest)
             except DestinationConflict as conflict:
@@ -568,6 +568,14 @@ class CrossFilesystemMover:
         if conflicts:
             return None
         return self._apply_policy(pairs, st, existing)
+
+    def _root_of(self, dest):
+        """From here down to dest no symlink is followed: this move's
+        destination, that of the other source dest lies in (LINK-06), or for an
+        outside link the destination filesystem's root (LINK-05)"""
+        if dest == self.dest_path or self.dest_path in dest.parents:
+            return self.dest_path
+        return self.ledger.planned_root(dest) or self.dest_root
 
     def _apply_policy(self, pairs, st, existing):
         decision = self.policy.decide(st, existing)

@@ -352,3 +352,47 @@ def test_protection_does_not_depend_on_inode_numbers(mounts, monkeypatch):
     second.move()
 
     assert _case_contents(src_base, dst_base) == ["lower", "upper"]
+
+
+@pytest.mark.spec("CONFL-09", "SAFE-06")
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ("one/photo.", "two/photo"),  # FAT drops the trailing dot
+        ("one/photo", "two/photo."),
+        ("one/Album./p", "two/album/p"),
+    ],
+)
+def test_names_fat_reads_as_one_never_replace_each_other(
+    mounts, monkeypatch, first, second
+):
+    src_base, dst_base = _bases(mounts, "ext4", "vfat")
+    for name, content in ((first, "first"), (second, "second")):
+        (src_base / name).parent.mkdir(parents=True)
+        (src_base / name).write_text(content)
+    sources = [str(src_base / "/".join(n.split("/")[:2])) for n in (first, second)]
+
+    run_smv(["-f", "-q", "--no-progress", *sources, str(dst_base)], "", monkeypatch)
+
+    assert _case_contents(src_base, dst_base) == ["first", "second"]
+
+
+@pytest.mark.spec("CONFL-09", "SAFE-06")
+@pytest.mark.parametrize(
+    "first, second",
+    [("one/longfi~1.txt", "two/LongFileName.txt"), ("one/Notes.", "two/notes")],
+)
+def test_an_existing_file_replaced_under_another_name_stays_of_the_run(
+    mounts, monkeypatch, first, second
+):
+    src_base, dst_base = _bases(mounts, "ext4", "vfat")
+    (dst_base / second.split("/")[1]).write_text("old")
+    for name, content in ((first, "first"), (second, "second")):
+        (src_base / name).parent.mkdir(parents=True)
+        (src_base / name).write_text(content)
+
+    argv = ["-f", "-q", "--no-progress", str(src_base / first), str(src_base / second)]
+    run_smv([*argv, str(dst_base)], "", monkeypatch)
+
+    assert (src_base / second).read_text() == "second"
+    assert (dst_base / second.split("/")[1]).read_text() == "first"

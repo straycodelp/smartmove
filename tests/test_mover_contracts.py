@@ -366,6 +366,34 @@ def test_content_of_a_tree_of_the_run_under_another_name(tmp_path, monkeypatch):
     assert tmp_path / "TREE" / "sub" / "f" in ledger
 
 
+@pytest.mark.spec("CONFL-09")
+@pytest.mark.parametrize(
+    "recorded, asked",
+    [
+        ("photo.", "photo"),
+        ("photo ", "PHOTO"),
+        ("LONGFI~1.TXT", "LongFileName.txt"),
+        ("ALBUM~12", "album of the year"),
+    ],
+)
+def test_names_that_may_read_as_one_are_compared_on_disk(tmp_path, recorded, asked):
+    (tmp_path / recorded).write_text("x")
+    os.link(tmp_path / recorded, tmp_path / asked)  # one entry, two names
+    ledger = RunLedger(dry_run=False)
+    ledger.record(tmp_path / recorded)
+    assert tmp_path / asked in ledger
+
+
+@pytest.mark.spec("CONFL-09")
+@pytest.mark.parametrize("recorded", ["a.~1~", "a~", "photo..x", "x~1y"])
+def test_other_names_are_not_compared_with_everything(tmp_path, recorded):
+    (tmp_path / recorded).write_text("x")
+    os.link(tmp_path / recorded, tmp_path / "other")
+    ledger = RunLedger(dry_run=False)
+    ledger.record(tmp_path / recorded)
+    assert tmp_path / "other" not in ledger
+
+
 @pytest.mark.spec("CONFL-09", "DRY-02")
 def test_a_dry_run_ledger_knows_names_as_written(tmp_path):
     (tmp_path / "moved").write_text("x")
