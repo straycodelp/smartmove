@@ -17,6 +17,11 @@ Linux, Python 3.10+, no Python dependencies. Uses `findmnt` and `blkid`, and `fi
 with `--outside-links=move`. Without root, owners of other users' files are not
 preserved (with a warning).
 
+> **Known issue:** on destinations that ignore letter case (FAT, exFAT, SMB
+> shares, ext4 with casefold), `-f`, `-u` and `-i` can overwrite a file moved
+> earlier in the same run when two source names differ only in case. Do not use
+> them there until this is fixed.
+
 ## Usage
 
 ```bash
