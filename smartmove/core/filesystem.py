@@ -115,6 +115,8 @@ class CrossFilesystemMover:
         self._created_dirs = []  # (dest_dir, source_dir_stat), top-down order
         self._dirs_ok = set()  # source dirs whose destination directory is ready
         self._pending = []  # committed (source, dest) groups awaiting syncfs
+        # One descriptor per destination filesystem, opened before writing to it
+        self._sync_fds: dict[int, int] = {}
         self._pending_bytes = 0
         self._outside_groups = set()  # first source path of groups with links left
 
@@ -397,6 +399,7 @@ class CrossFilesystemMover:
                 "filesystems: one copy per filesystem, links kept within each"
             )
         for dests in by_device.values():
+            self._watch_writes(dests[0].parent)
             temp = temp_path_in(dests[0].parent)
             self.temp_files.add(temp)
             try:
@@ -466,8 +469,8 @@ class CrossFilesystemMover:
             return
         batch, self._pending, self._pending_bytes = self._pending, [], 0
         try:
-            for directory in self._sync_targets(batch):
-                sync_filesystem(directory)
+            for device, directory in self._sync_targets(batch).items():
+                sync_filesystem(directory, self._sync_fds[device])
         except OSError as e:
             for pairs, _st, committed, _digest in batch:
                 self._abandon(pairs, committed, f"destination flush failed ({e})")
@@ -517,6 +520,16 @@ class CrossFilesystemMover:
         self.report.verified_files += len(inodes)
         return True
 
+    def _watch_writes(self, directory):
+        """Open directory's filesystem for the flush, unless already done"""
+        device = os.stat(directory).st_dev
+        if device not in self._sync_fds:
+            self._sync_fds[device] = os.open(directory, os.O_RDONLY)
+
+    def _close_sync_fds(self):
+        while self._sync_fds:
+            os.close(self._sync_fds.popitem()[1])
+
     @staticmethod
     def _sync_targets(batch):
         """One directory per destination device touched by the batch"""
@@ -524,7 +537,7 @@ class CrossFilesystemMover:
         targets = {}
         for parent in parents:
             targets.setdefault(os.stat(parent).st_dev, parent)
-        return list(targets.values())
+        return targets
 
     def _preflight(self, pairs, st):
         """Check every destination of a group before touching anything.
@@ -592,6 +605,7 @@ class CrossFilesystemMover:
             source_dir, dest_dir = source_dir.parent, dest_dir.parent
         for source_dir, dest_dir in reversed(missing):
             source_st = os.lstat(source_dir)
+            self._watch_writes(dest_dir.parent)
             os.mkdir(dest_dir, 0o700)
             self._created_dirs.append((dest_dir, source_st))
             self.ledger.record_tree(dest_dir)
@@ -649,6 +663,7 @@ class CrossFilesystemMover:
             self.move_entry(self.source_path, self.dest_path)
             self._flush_pending()
         finally:
+            self._close_sync_fds()
             self._cleanup_temp_files()
             # Flushed (and possibly rolled back) first: a read-only directory
             # mode must not block removing a bad copy
@@ -673,6 +688,7 @@ class CrossFilesystemMover:
             if not self.dry_run:
                 self._flush_pending()
         finally:
+            self._close_sync_fds()
             self._cleanup_temp_files()
             # After the flush (a read-only mode must not block a rollback), and
             # also on interruption (created directories must not stay 0700)
@@ -741,6 +757,7 @@ class CrossFilesystemMover:
             return True
         try:
             source_st = os.lstat(source_dir)
+            self._watch_writes(dest_dir.parent)
             os.mkdir(dest_dir, 0o700)
             self.ledger.record_tree(dest_dir)
         except OSError as e:

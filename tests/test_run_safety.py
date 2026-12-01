@@ -70,10 +70,10 @@ class TestSourceChangedBeforeDeletion:
         (src / "log.txt").write_text("v1")
         real_sync = fs_module.sync_filesystem
 
-        def writer_appends_before_flush(directory):
+        def writer_appends_before_flush(directory, fd):
             with open(src / "log.txt", "a") as f:
                 f.write(" + v2 written after the copy")
-            return real_sync(directory)
+            return real_sync(directory, fd)
 
         monkeypatch.setattr(fs_module, "sync_filesystem", writer_appends_before_flush)
 
@@ -91,10 +91,10 @@ class TestSourceChangedBeforeDeletion:
         (src / "doc.txt").write_text("old version")
         real_sync = fs_module.sync_filesystem
 
-        def editor_saves_atomically(directory):
+        def editor_saves_atomically(directory, fd):
             (src / ".doc.tmp").write_text("new version")
             os.replace(src / ".doc.tmp", src / "doc.txt")
-            return real_sync(directory)
+            return real_sync(directory, fd)
 
         monkeypatch.setattr(fs_module, "sync_filesystem", editor_saves_atomically)
 
@@ -229,12 +229,12 @@ class TestRollbackAfterFlushProblems:
         os.chmod(src / "ro", 0o555)
         real_sync = fs_module.sync_filesystem
 
-        def corrupt_then_sync(directory):
+        def corrupt_then_sync(directory, fd):
             target = dst_base / "tree" / "ro" / "f.bin"
             if target.exists():
                 with open(target, "r+b") as f:
                     f.write(b"X")
-            return real_sync(directory)
+            return real_sync(directory, fd)
 
         monkeypatch.setattr(fs_module, "sync_filesystem", corrupt_then_sync)
         try:
@@ -259,7 +259,7 @@ class TestRollbackAfterFlushProblems:
         (dst_base / "tree").mkdir()
         (dst_base / "tree" / "a.txt").write_text("old")
 
-        def failing_sync(directory):
+        def failing_sync(directory, fd):
             raise OSError(5, "Injected syncfs failure")
 
         monkeypatch.setattr(fs_module, "sync_filesystem", failing_sync)

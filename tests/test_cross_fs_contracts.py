@@ -79,9 +79,9 @@ def _flushes(src_base, dst_base, monkeypatch, count, size):
     remaining = []
     real_sync = fs_module.sync_filesystem
 
-    def spy(directory):
+    def spy(directory, fd):
         remaining.append(sum(1 for _ in src.iterdir()))
-        real_sync(directory)
+        real_sync(directory, fd)
 
     monkeypatch.setattr(fs_module, "sync_filesystem", spy)
     mover = _mover(src, dst_base / "batch")
@@ -124,7 +124,8 @@ def test_every_destination_filesystem_of_a_batch_is_flushed(cross_fs, tmp_path):
 
     targets = CrossFilesystemMover._sync_targets(batch)
 
-    devices = sorted(os.stat(t).st_dev for t in targets)
+    devices = sorted(os.stat(t).st_dev for t in targets.values())
+    assert devices == sorted(targets)
     assert len(targets) == 2
     assert devices == sorted({os.stat(on_a.parent).st_dev, os.stat(on_b.parent).st_dev})
 
@@ -172,7 +173,7 @@ def test_a_failed_copy_names_the_source(tree, monkeypatch):
 def test_a_failed_flush_keeps_the_sources_and_says_so(tree, monkeypatch):
     src, dst = tree
 
-    def fail(directory):
+    def fail(directory, fd):
         raise EIO
 
     monkeypatch.setattr(fs_module, "sync_filesystem", fail)
@@ -194,10 +195,10 @@ def test_a_source_changed_after_its_copy_is_kept_and_reported(tree, monkeypatch)
     src, dst = tree
     real_sync = fs_module.sync_filesystem
 
-    def change_then_sync(directory):
+    def change_then_sync(directory, fd):
         with open(src / "a", "a") as f:
             f.write("more")
-        real_sync(directory)
+        real_sync(directory, fd)
 
     monkeypatch.setattr(fs_module, "sync_filesystem", change_then_sync)
     mover = _mover(src / "a", dst.parent / "a")
@@ -252,7 +253,7 @@ def test_a_copy_that_cannot_be_read_back_is_not_verified(tree, monkeypatch, capl
 def test_a_rollback_that_fails_is_reported(tree, monkeypatch):
     src, dst = tree
 
-    def fail(directory):
+    def fail(directory, fd):
         raise EIO
 
     monkeypatch.setattr(fs_module, "sync_filesystem", fail)
@@ -1155,3 +1156,27 @@ def test_move_mode_works_next_to_an_unreadable_directory(cross_fs):
         ]
     finally:
         os.chmod(src_base / "private", 0o755)
+
+
+@pytest.mark.spec("SAFE-03")
+def test_each_destination_filesystem_is_opened_before_it_is_written(tree, monkeypatch):
+    src, dst = tree
+    events = []
+    real_open, real_mkdir = os.open, os.mkdir
+
+    def spy_open(path, flags, *args):
+        if flags == os.O_RDONLY and Path(path) == dst.parent:
+            events.append("open")
+        return real_open(path, flags, *args)
+
+    def spy_mkdir(path, *args):
+        events.append("write")
+        return real_mkdir(path, *args)
+
+    monkeypatch.setattr(fs_module.os, "open", spy_open)
+    monkeypatch.setattr(fs_module.os, "mkdir", spy_mkdir)
+    mover = _mover(src, dst)
+    assert mover.move_directory()
+
+    assert events[:2] == ["open", "write"] and events.count("open") == 1
+    assert mover._sync_fds == {}  # closed

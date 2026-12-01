@@ -32,7 +32,7 @@ def _corrupt_before_flush(monkeypatch, dest_root, name):
     real_sync = fs_module.sync_filesystem
     corrupted = []
 
-    def corrupting_sync(directory):
+    def corrupting_sync(directory, fd):
         for root, _dirs, files in os.walk(dest_root):
             if name in files and not corrupted:
                 path = os.path.join(root, name)
@@ -41,7 +41,7 @@ def _corrupt_before_flush(monkeypatch, dest_root, name):
                     f.seek(0)
                     f.write(bytes([first[0] ^ 0xFF]))
                 corrupted.append(path)
-        return real_sync(directory)
+        return real_sync(directory, fd)
 
     monkeypatch.setattr(fs_module, "sync_filesystem", corrupting_sync)
     return corrupted

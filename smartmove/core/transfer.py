@@ -120,20 +120,16 @@ def _libc_syncfs(fd: int) -> int:
     return _LIBC.syncfs(fd)
 
 
-def sync_filesystem(path: Path) -> None:
+def sync_filesystem(path: Path, fd: int) -> None:
     """Flush the whole filesystem holding path to stable storage.
 
-    Since Linux 5.8, syncfs also reports writeback errors that happened on the
-    filesystem since the previous call, so a failed write is never mistaken
-    for a durable copy.
+    `fd` is a descriptor on that filesystem opened before the data was written:
+    since Linux 5.8 syncfs reports the writeback errors that happened after the
+    descriptor was opened, also when another process has already been told.
     """
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        if _libc_syncfs(fd) != 0:
-            err = ctypes.get_errno()
-            raise OSError(err, f"syncfs failed: {os.strerror(err)}", str(path))
-    finally:
-        os.close(fd)
+    if _libc_syncfs(fd) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, f"syncfs failed: {os.strerror(err)}", str(path))
 
 
 def apply_ownership(path: Path, st: os.stat_result) -> None:

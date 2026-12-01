@@ -209,7 +209,8 @@ Every option the command accepts, with the rules that define it.
   and the source must not have changed while it was copied.
 - **SAFE-03** Sources are deleted in batches (at most 1000 entries or 512 MiB):
   first the destination filesystem is flushed (`syncfs`); only if the flush
-  succeeds are the batch's sources deleted.
+  succeeds are the batch's sources deleted. A failed write is reported by the
+  flush also when another process has already been told about it.
 - **SAFE-04** Right before deletion every source is checked again (inode, size,
   modification and change time). If it changed since it was copied, it is kept
   and its copy is rolled back.

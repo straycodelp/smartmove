@@ -561,10 +561,10 @@ def test_flush_uses_syncfs_on_the_destination_only(tmp_path, monkeypatch):
         transfer.os, "close", lambda fd: (closed.append(fd), real_close(fd))
     )
 
-    sync_filesystem(tmp_path)
+    sync_filesystem(tmp_path, 7)
 
-    assert len(libc.fds) == 1 and isinstance(libc.fds[0], int) and libc.fds[0] >= 0
-    assert closed == libc.fds
+    assert libc.fds == [7]
+    assert closed == []  # the caller owns the descriptor
 
 
 @pytest.mark.spec("SAFE-03")
@@ -573,7 +573,7 @@ def test_failed_flush_raises_with_the_errno_and_the_path(tmp_path, monkeypatch):
     _forbid_global_sync(monkeypatch)
 
     with pytest.raises(OSError) as exc:
-        sync_filesystem(tmp_path)
+        sync_filesystem(tmp_path, 7)
 
     assert exc.value.errno == errno.EIO
     assert exc.value.strerror == f"syncfs failed: {os.strerror(errno.EIO)}"
