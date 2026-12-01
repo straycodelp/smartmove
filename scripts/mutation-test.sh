@@ -10,5 +10,5 @@ pypath=$(mktemp -d)
 trap 'rm -rf "$pypath"' EXIT
 ln -s "$PWD/mutants/smartmove" "$pypath/smartmove"
 
-PYTHONPATH="$pypath" uv run --with mutmut mutmut run "$@"
-uv run --with mutmut mutmut results
+PYTHONPATH="$pypath" uv run --extra dev --with mutmut mutmut run "$@"
+uv run --extra dev --with mutmut mutmut results
