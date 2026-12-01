@@ -267,6 +267,17 @@ def test_scenario(topology, source, src_tree, dst_tree, opts, form, bases, monke
         assert os.stat(src_base).st_dev == os.stat(dst_base).st_dev
     else:
         assert os.stat(src_base).st_dev != os.stat(dst_base).st_dev
+    problems = problems_of_run(
+        bases, source, src_tree, dst_tree, opts, same_fs, form, monkeypatch
+    )
+    assert not problems, "\n".join(problems)
+
+
+def problems_of_run(
+    bases, source, src_tree, dst_tree, opts, same_fs, form, monkeypatch
+):
+    """Build both trees, run smv and compare everything with the oracle"""
+    src_base, dst_base = bases
     src_full = {**SENTINEL, **src_tree}
     dst_full = {**SENTINEL, **dst_tree}
     build(src_base, src_full)
@@ -331,5 +342,4 @@ def test_scenario(topology, source, src_tree, dst_tree, opts, form, bases, monke
         problems.append("INVARIANT dry run changed the filesystem")
     if report.skipped and report.exit_code == 0:
         problems.append("INVARIANT skipped entries but exit status 0")
-
-    assert not problems, "\n".join(problems)
+    return problems

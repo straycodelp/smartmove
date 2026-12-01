@@ -42,7 +42,7 @@ CI runs the lint checks, then the whole suite unprivileged and as root, on Pytho
 
 | File | Covers | Root |
 |------|--------|------|
-| `scenarios/` | every option against every destination state, checked by an independent oracle | no |
+| `scenarios/` | every option against every destination state, checked by an independent oracle; random trees (Hypothesis, `SMARTMOVE_PROPERTY_EXAMPLES` per topology, default 150) against the same oracle | no |
 | `test_filesystems.py` | the scenarios on btrfs, xfs, vfat, NTFS | yes |
 | `test_fault_points.py` | a failure at every step of a move: nothing lost, nothing left behind | no |
 | `test_interruption.py` | SIGINT and SIGTERM during a move | no |
