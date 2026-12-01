@@ -272,6 +272,29 @@ def test_actions_are_printed_only_with_v(cross_fs, same_fs, action, summary):
     assert "Operation completed successfully" in verbose.stdout
 
 
+@pytest.mark.spec("OUT-02")
+@pytest.mark.parametrize(
+    "options, shown",
+    [
+        ((), True),
+        (("--no-progress",), False),
+        (("-i",), False),
+        (("-v",), False),
+        (("-q",), False),
+        (("--json",), False),
+    ],
+)
+def test_when_the_progress_bar_is_shown(cross_fs, options, shown):
+    src_base, dst_base = cross_fs
+    (src_base / "tree").mkdir()
+    (src_base / "tree" / "f").write_text("f")
+
+    result = run_cli(src_base / "tree", dst_base / "tree", *options)
+
+    assert result.returncode == 0, result.stderr
+    assert ("100% 1/1" in result.stdout) is shown
+
+
 @pytest.mark.spec("OUT-02", "DRY-01")
 def test_a_dry_run_says_so_before_anything_else(cross_fs):
     src_base, dst_base = cross_fs
