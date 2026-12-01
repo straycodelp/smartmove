@@ -866,6 +866,23 @@ def test_an_alias_of_a_found_link_does_not_hide_the_next_one(cross_fs):
     assert mover.find_hardlinks(src / "a") == [src / "a", src_base / "outside" / "a2"]
 
 
+@pytest.mark.spec("LINK-05")
+def test_a_stale_index_entry_that_only_looks_alike_is_not_a_link(cross_fs):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a": "A"})
+    os.link(src / "a", src_base / "a2")
+    (src_base / "twin").write_text("A")  # another inode, same size
+    st = (src / "a").stat()
+    os.chmod(src_base / "twin", stat.S_IMODE(st.st_mode))
+    os.utime(src_base / "twin", ns=(st.st_atime_ns, st.st_mtime_ns))
+    mover = _mover(src, dst_base / "tree", dry_run=True, outside_links="move")
+    key = fs_module.scanner.inode_key(st)
+    mover.hardlink_index = {key: [src_base / "twin", src_base / "a2"]}
+
+    assert mover.find_hardlinks(src / "a") == [src / "a", src_base / "a2"]
+
+
 # --- what the user sees (OUT-02)---------------------------------------------
 
 

@@ -94,6 +94,26 @@ def test_below_the_root_a_symlink_to_a_directory_is_not_a_parent(tmp_path, deepe
     )
 
 
+@pytest.mark.spec("CONFL-01", "SAFE-08")
+def test_a_root_that_is_a_symlink_is_not_a_parent(tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", tmp_path / "root")
+    root = tmp_path / "root"
+    error = _conflict(lambda: check_destination(root / "new", force=True, root=root))
+    assert error.path == root
+
+
+@pytest.mark.spec("CONFL-01", "LINK-05")
+def test_outside_the_root_parents_are_still_checked(tmp_path):
+    (tmp_path / "root").mkdir()
+    (tmp_path / "file").write_text("x")
+    dest = tmp_path / "file" / "new"
+    error = _conflict(
+        lambda: check_destination(dest, force=True, root=tmp_path / "root")
+    )
+    assert error.path == tmp_path / "file"
+
+
 @pytest.mark.spec("OPER-01")
 def test_above_the_root_a_symlink_to_a_directory_is_followed(tmp_path):
     (tmp_path / "real" / "root" / "sub").mkdir(parents=True)
