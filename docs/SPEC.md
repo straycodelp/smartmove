@@ -46,7 +46,11 @@ Rules are written in the present tense: "is moved" means "must be moved";
   d) a directory would move into itself or into one of its subdirectories;
   e) source and destination are the same file (same inode);
   f) with several sources or `-t`, the target is missing (without `-p`) or is
-     not a directory.
+     not a directory;
+  g) the last component of a source is `.` or `..`, or the source is `/`.
+
+  d) and e) are checked for every source before the first one moves. `..` in an
+  operand is applied after the symlinks before it, as the kernel does.
 - **OPER-07** Several sources are processed in the order given. A failure or
   conflict in one source does not stop the others.
 

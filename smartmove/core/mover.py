@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 from datetime import datetime
 from pathlib import Path
 
@@ -15,6 +16,26 @@ from smartmove.core.report import MoveReport
 from smartmove.utils import DirectoryManager
 
 logger = logging.getLogger(__name__)
+
+
+def onto_itself_error(source, dest):
+    """Why moving source to dest would destroy or nest it in itself, or None.
+
+    Directories are compared by identity, so a bind mount hides nothing.
+    """
+    real_source, real_dest = normalize_path(source), normalize_path(dest)
+    source_st = os.lstat(real_source)
+    if stat.S_ISDIR(source_st.st_mode):
+        for path in (real_dest, *real_dest.parents):
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue  # created by the move
+            if os.path.samestat(st, source_st):
+                return f"Cannot move a directory into itself: {source} -> {dest}"
+    if os.path.lexists(real_dest) and os.path.samestat(source_st, os.lstat(real_dest)):
+        return f"'{source}' and '{dest}' are the same file"
+    return None
 
 
 class FileMover:
@@ -83,28 +104,14 @@ class FileMover:
             return
         if not os.path.lexists(self.source_path):
             raise ValueError(f"Source does not exist: {source_path}")
-        self._check_not_onto_itself()
+        error = onto_itself_error(self.source_path, self.dest_path)
+        if error:
+            raise ValueError(error)
 
         if not self.dest_path.parent.exists() and not create_parents:
             raise ValueError(
                 f"Destination parent directory does not exist: {self.dest_path.parent}\n"
                 f"Use -p to create parent directories"
-            )
-
-    def _check_not_onto_itself(self):
-        """Refuse moves that would destroy or nest the source in itself"""
-        source = normalize_path(self.source_path)
-        dest = normalize_path(self.dest_path)
-        if self._source_is_directory():
-            real_source = Path(os.path.realpath(source))
-            if dest == real_source or real_source in dest.parents:
-                raise ValueError(
-                    f"Cannot move a directory into itself: {self.source_path} "
-                    f"-> {self.dest_path}"
-                )
-        if os.path.lexists(dest) and os.path.samestat(os.lstat(source), os.lstat(dest)):
-            raise ValueError(
-                f"'{self.source_path}' and '{self.dest_path}' are the same file"
             )
 
     def _dry_run_question(self, question: str) -> bool:

@@ -56,6 +56,7 @@ may change behaviour.
   lost the group of a setgid parent.
 - Files could be written through symlinks in the destination tree, possibly
   outside DEST.
+- `.` or `..` as a source moved its content into DEST itself or above it.
 
 ## [0.3.0] - 2026-06-07
 

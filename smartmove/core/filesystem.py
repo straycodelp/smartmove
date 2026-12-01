@@ -58,8 +58,11 @@ def normalize_path(path) -> Path:
     """Resolve the parent directory but keep the final component as-is.
 
     The final component may itself be a symlink that must be moved, not followed.
+    ".." is applied after the symlinks before it, as the kernel does.
     """
-    path = Path(os.path.abspath(path))
+    path = Path(path).absolute()  # keeps "..", unlike os.path.abspath
+    if path.name == "..":
+        return Path(os.path.realpath(path))
     return Path(os.path.realpath(path.parent)) / path.name
 
 

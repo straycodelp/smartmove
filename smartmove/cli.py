@@ -14,6 +14,7 @@ from pathlib import Path
 from smartmove.core import FileMover
 from smartmove.core.filesystem import normalize_path
 from smartmove.core.ledger import RunLedger
+from smartmove.core.mover import onto_itself_error
 from smartmove.core.report import EXIT_FAILED, MoveReport
 
 # Logging goes to stderr; stdout carries actions, the summary or the JSON report
@@ -235,6 +236,10 @@ def resolve_operands(args):
 
 def check_operands(sources, dest, into_directory, create_parents):
     """Validate everything up front so that an invalid call moves nothing"""
+    for source in sources:
+        # "." or ".." would move the content into DEST itself, or above it
+        if source.rstrip("/").rsplit("/", 1)[-1] in ("", ".", ".."):
+            raise OperandError(f"'{source}' cannot be moved: name it from its parent")
     seen = {}
     for source in sources:
         key = normalize_path(source)
@@ -255,6 +260,13 @@ def check_operands(sources, dest, into_directory, create_parents):
             raise OperandError(
                 f"target directory '{dest}' does not exist (use -p to create it)"
             )
+    if len(sources) > 1:  # a single source is checked before it moves anything
+        for source in sources:
+            if not os.path.lexists(source):
+                continue  # only that source fails (OPER-06b)
+            error = onto_itself_error(source, Path(dest) / Path(source).name)
+            if error:
+                raise OperandError(error)
 
 
 def run(args, source, dest, no_target_directory=False, ledger=None):
