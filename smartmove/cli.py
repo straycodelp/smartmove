@@ -37,14 +37,35 @@ class SmvArgumentParser(argparse.ArgumentParser):
 
     def error(self, message):
         self.print_usage(sys.stderr)
-        if _asks_for_json(sys.argv[1:]):  # OUT-04, also before the run starts
+        if self._asks_for_json(sys.argv[1:]):  # OUT-04, also before the run starts
             print(json.dumps(MoveReport(error=message).to_dict(), indent=2))
         sys.exit(f"{self.prog}: error: {message}")  # exit status 1
 
+    def _asks_for_json(self, argv) -> bool:
+        """--json as this parser reads it (abbreviated, not an option's value),
+        from a parser that knows the same options and accepts anything else"""
+        probe = _Probe(add_help=False)
+        for action in self._actions:
+            if not action.option_strings:
+                continue
+            if action.nargs == 0:
+                probe.add_argument(*action.option_strings, action="store_true")
+            else:
+                probe.add_argument(*action.option_strings, nargs=action.nargs)
+        try:
+            known, _rest = probe.parse_known_args(argv)
+        except _ProbeError:
+            return False
+        return bool(getattr(known, "json", False))
 
-def _asks_for_json(argv) -> bool:
-    options = argv[: argv.index("--")] if "--" in argv else argv
-    return "--json" in options
+
+class _ProbeError(Exception):
+    pass
+
+
+class _Probe(argparse.ArgumentParser):
+    def error(self, message):
+        raise _ProbeError(message)
 
 
 def build_parser() -> argparse.ArgumentParser:

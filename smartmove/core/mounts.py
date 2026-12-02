@@ -18,6 +18,7 @@ class Mount:
     device: str  # major:minor of the filesystem
     root: str  # directory of that filesystem shown at point
     point: str
+    parent: int = 0  # id of the mount it is attached to
 
 
 _ESCAPE = re.compile(rb"\\([0-7]{3})")  # mountinfo escapes space, tab, \n, \\
@@ -46,6 +47,7 @@ def table() -> list[Mount]:
                 fields[2].decode(),
                 _unescape(fields[3]),
                 _unescape(fields[4]),
+                int(fields[1]),
             )
         )
     return found
@@ -56,14 +58,19 @@ def _under(path: str, top: str) -> bool:
 
 
 def containing(path, mounts) -> Mount | None:
-    """The mount a real (symlink-free) path lies on. Mounts are listed in the
-    order they were made: a later one on the same point or on a parent hides
-    the earlier ones below it."""
-    best = None
-    for mount in mounts:
-        if _under(str(path), mount.point):  # deeper, or hiding the one found
-            best = mount
-    return best
+    """The mount a real (symlink-free) path lies on, found as the kernel walks
+    the path: from the top mount, into the first mount met on the way, and so
+    on. A mount attached to one that is covered is not met (hidden)."""
+    path, known = str(path), {mount.id for mount in mounts}
+    found = None
+    level = [m for m in mounts if m.parent not in known or m.parent == m.id]
+    while True:
+        met = [m for m in level if _under(path, m.point) and m is not found]
+        if not met:
+            return found
+        nearest = min(len(m.point) for m in met)
+        found = [m for m in met if len(m.point) == nearest][-1]
+        level = [m for m in mounts if m.parent == found.id]
 
 
 def reachable_from(source, target, mounts=None) -> bool:

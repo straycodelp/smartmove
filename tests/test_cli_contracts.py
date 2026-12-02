@@ -474,3 +474,20 @@ def test_a_usage_error_still_prints_one_json_document(argv):
     assert result.returncode == 1
     assert document["status"] == "error" and document["exit_code"] == 1
     assert document["error"] and document["error"] in result.stderr
+
+
+@pytest.mark.spec("OUT-04")
+@pytest.mark.parametrize(
+    "argv, printed",
+    [
+        (("--jso", "--bogus", "a", "b"), True),  # an abbreviation argparse takes
+        (("-S", "--json", "--bogus", "a"), False),  # the value of -S
+        (("--bogus", "--", "--json"), False),  # an operand
+    ],
+    ids=["abbreviated", "option-value", "operand"],
+)
+def test_json_on_a_usage_error_follows_the_parser(argv, printed):
+    result = run_cli(*argv)
+
+    assert result.returncode == 1
+    assert bool(result.stdout.strip()) is printed

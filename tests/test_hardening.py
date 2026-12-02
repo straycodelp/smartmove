@@ -1,5 +1,6 @@
 """Privilege bits, printing, signals and clashing links."""
 
+import errno
 import io
 import json
 import os
@@ -270,3 +271,133 @@ def test_a_backup_put_back_is_not_counted(cross_fs, monkeypatch):
     assert document["backups_created"] == 0 and len(document["failed"]) == 1
     assert (dst / "f").read_text() == "old" and not (dst / "f~").exists()
     assert (src / "f").read_text() == "new"
+
+
+def _three_files(src):
+    (src / "tree").mkdir()
+    for name in "abc":
+        (src / "tree" / name).write_text(name)
+
+
+def _left_in_place(src, dst):
+    return (
+        sorted(os.listdir(src / "tree")),
+        sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file()),
+    )
+
+
+@pytest.mark.spec("SAFE-05", "EXIT-04")
+def test_a_signal_during_the_flush_takes_back_the_batch(cross_fs, monkeypatch):
+    src, dst = cross_fs
+    _three_files(src)
+
+    def interrupted(directory, fd):
+        raise cli.Interrupted(signal.SIGINT)
+
+    monkeypatch.setattr(filesystem, "sync_filesystem", interrupted)
+
+    result = run_cli("--json", "--no-progress", src / "tree", dst)
+
+    assert result.returncode == 130
+    assert _left_in_place(src, dst) == (["a", "b", "c"], [])
+    assert len(json.loads(result.stdout)["failed"]) == 3
+
+
+@pytest.mark.spec("SAFE-05", "EXIT-04")
+def test_a_signal_while_sources_are_removed_takes_back_the_rest(cross_fs, monkeypatch):
+    src, dst = cross_fs
+    _three_files(src)
+    real_unlink, calls = os.unlink, []
+
+    def unlink(path, *args, **kwargs):
+        if os.path.dirname(path) == str(src / "tree"):
+            calls.append(path)
+            if len(calls) == 2:
+                os.kill(os.getpid(), signal.SIGINT)  # acts once b is done
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(filesystem.os, "unlink", unlink)
+
+    result = run_cli("--json", "--no-progress", src / "tree", dst)
+
+    assert result.returncode == 130
+    assert _left_in_place(src, dst) == (["c"], ["tree/a", "tree/b"])
+    document = json.loads(result.stdout)
+    assert document["entries_moved"] == 2 and len(document["failed"]) == 1
+
+
+@pytest.mark.spec("SAFE-05", "EXIT-04")
+def test_a_signal_while_a_group_is_committed_takes_it_back(cross_fs, monkeypatch):
+    src, dst = cross_fs
+    (src / "tree").mkdir()
+    (src / "tree" / "a").write_text("linked")
+    os.link(src / "tree" / "a", src / "tree" / "b")
+    real_commit, calls = filesystem.commit, []
+
+    def commit(*args, **kwargs):
+        calls.append(real_commit(*args, **kwargs))
+        if len(calls) == 1:
+            os.kill(os.getpid(), signal.SIGINT)  # right after the first link
+        return calls[-1]
+
+    monkeypatch.setattr(filesystem, "commit", commit)
+
+    result = run_cli("--json", "--no-progress", src / "tree", dst)
+
+    assert result.returncode == 130
+    assert _left_in_place(src, dst) == (["a", "b"], [])
+    assert len(json.loads(result.stdout)["failed"]) == 1
+
+
+@pytest.mark.spec("SAFE-05", "EXIT-04")
+def test_a_second_signal_waits_for_the_whole_rollback(cross_fs, monkeypatch):
+    src, dst = cross_fs
+    _three_files(src)
+    real_move_entry = filesystem.CrossFilesystemMover.move_entry
+    real_undo, undone = transfer.undo_commit, []
+
+    def move_entry(self, source, dest):
+        if source.name == "c":
+            raise cli.Interrupted(signal.SIGINT)  # a and b are queued
+        real_move_entry(self, source, dest)
+
+    def undo_commit(entry):
+        if not undone:
+            os.kill(os.getpid(), signal.SIGINT)  # the second Ctrl-C
+        undone.append(entry)
+        return real_undo(entry)
+
+    monkeypatch.setattr(filesystem.CrossFilesystemMover, "move_entry", move_entry)
+    monkeypatch.setattr(filesystem, "undo_commit", undo_commit)
+
+    result = run_cli("--no-progress", src / "tree", dst)
+
+    assert result.returncode == 130
+    assert _left_in_place(src, dst) == (["a", "b", "c"], [])
+
+
+@pytest.mark.spec("CONFL-05", "DRY-02")
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)])
+def test_the_name_limit_is_the_one_the_filesystem_states(cross_fs, monkeypatch, dry):
+    src, dst = cross_fs
+    name = "n" * 255
+    (src / name).write_text("new")
+    (dst / name).write_text("old")
+    monkeypatch.setattr(transfer.os, "pathconf", lambda path, what: 300)
+
+    def too_long(source, target):
+        raise OSError(errno.ENAMETOOLONG, "File name too long", str(target))
+
+    monkeypatch.setattr(transfer, "_hardlink", too_long)  # the limit said more
+
+    result = run_cli("-b", "--json", "--no-progress", *dry, src / name, dst / name)
+
+    document = json.loads(result.stdout)
+    if dry:  # 256 bytes fit the stated limit
+        assert result.returncode == 0 and document["backups_created"] == 1
+    else:
+        assert result.returncode == 2, result.stderr
+        assert document["skipped"] == [
+            {"path": str(dst / name), "reason": "Backup name too long"}
+        ]
+        assert (dst / name).read_text() == "old"

@@ -186,3 +186,22 @@ def test_a_copy_whose_source_cannot_be_removed_is_taken_back(cross_fs, monkeypat
         "Not moved, the source could not be removed ([Errno 1]"
     )
     assert (src / "f").read_text() == "data" and not (dst / "f").exists()
+
+
+@not_root
+@pytest.mark.spec("CONFL-06", "CONFL-02")
+@pytest.mark.parametrize("option, code", [("-u", 0), ("-q", 2)])
+def test_a_source_that_would_stay_anyway_is_not_a_failure(cross_fs, option, code):
+    src, dst = cross_fs
+    (src / "ro").mkdir()
+    (src / "ro" / "f").write_text("old")
+    os.utime(src / "ro" / "f", (1, 1))
+    (dst / "f").write_text("newer")
+    os.chmod(src / "ro", 0o555)
+    try:
+        result = run_cli(option, "--no-progress", src / "ro" / "f", dst / "f")
+    finally:
+        os.chmod(src / "ro", 0o755)
+
+    assert result.returncode == code, result.stderr
+    assert (dst / "f").read_text() == "newer"

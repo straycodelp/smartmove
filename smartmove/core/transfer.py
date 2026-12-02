@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from smartmove.core import mounts
+
 logger = logging.getLogger(__name__)
 
 TEMP_PREFIX = ".smartmove-"
@@ -296,18 +298,30 @@ def backup_names(dest: Path, suffix: str):
         yield dest.with_name(f"{dest.name}.~{number}~")
 
 
-NAME_MAX = 255  # bytes in one name, on Linux filesystems
+NAME_MAX = 255  # bytes in one name, when the filesystem does not say
+NAME_TOO_LONG = "Backup name too long"
+
+
+def _name_max(directory: Path) -> int:
+    """Longest name the filesystem accepts, in bytes (FAT counts UTF-16 units,
+    so it answers more)"""
+    while not os.path.isdir(directory) and directory != directory.parent:
+        directory = directory.parent
+    try:
+        return os.pathconf(directory, "PC_NAME_MAX")
+    except (OSError, ValueError):
+        return NAME_MAX
 
 
 def _check_name_length(dest: Path, candidate: Path) -> None:
     """Names are tried in order: none is tried past one that cannot exist"""
-    if len(os.fsencode(candidate.name)) > NAME_MAX:
-        raise DestinationConflict(dest, "Backup name too long")
+    if len(os.fsencode(candidate.name)) > _name_max(dest.parent):
+        raise DestinationConflict(dest, NAME_TOO_LONG)
 
 
-def removal_error(path: Path, mount_points) -> str | None:
+def removal_error(path: Path, mount_table) -> str | None:
     """Why path could not be removed from its directory, if it is known in
-    advance; mount_points are the real paths of the mounts"""
+    advance; mount_table as read by mounts.table()"""
     parent = path.parent
     if not os.access(parent, os.W_OK | os.X_OK):
         return "no permission in its directory"
@@ -319,7 +333,9 @@ def removal_error(path: Path, mount_points) -> str | None:
         os.lstat(path).st_uid,
     ):
         return "sticky directory, owned by someone else"
-    if os.path.join(os.path.realpath(parent), path.name) in mount_points:
+    real = os.path.join(os.path.realpath(parent), path.name)
+    mount = mounts.containing(real, mount_table)
+    if mount is not None and mount.point == real:  # visible, not covered
         return "it is a mount point"
     return None
 
@@ -354,7 +370,11 @@ def take_backup(dest: Path, suffix: str, taken=None) -> Path:
             _hardlink(dest, candidate)
         except FileExistsError:
             continue
-        except PermissionError:
+        except OSError as e:
+            if e.errno == errno.ENAMETOOLONG:  # the limit said more
+                raise DestinationConflict(dest, NAME_TOO_LONG) from e
+            if not isinstance(e, PermissionError):
+                raise
             # fs.protected_hardlinks may forbid linking files owned by others
             if os.path.lexists(candidate):
                 continue

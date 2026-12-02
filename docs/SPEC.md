@@ -191,8 +191,8 @@ Every option the command accepts, with the rules that define it.
   (N = 1, 2, ...) is used, so a backup never destroys anything. The name
   is claimed atomically, so a name appearing meanwhile is never overwritten.
   If the replacement or a later step of
-  the same group fails, the backup is put back. A backup name longer than a
-  name can be (255 bytes) is a conflict.
+  the same group fails, the backup is put back. A backup name longer than the
+  destination filesystem allows is a conflict.
 - **CONFL-06** `-u`: it is replaced only if the source's modification time is
   later; otherwise the source stays where it is and is reported as up to date
   (not a conflict).

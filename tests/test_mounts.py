@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from smartmove.core import mounts, mover, scanner
+from smartmove.core import mounts, mover, scanner, transfer
 
 MOUNTINFO = (
     b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n"
@@ -104,7 +104,7 @@ def test_paths_on_this_machine_have_a_mount(tmp_path):
     ],
 )
 def test_two_directories_on_one_mount(monkeypatch, points, path, other, same):
-    known = [mounts.Mount(n, "8:1", "/", p) for n, p in enumerate(points, 1)]
+    known = [mounts.Mount(n, "8:1", "/", p, n - 1) for n, p in enumerate(points, 1)]
     monkeypatch.setattr(mounts, "table", lambda: known)
     monkeypatch.setattr(mover.os.path, "realpath", lambda p: str(p))
     assert mover.same_mount(path, other) is same
@@ -113,22 +113,58 @@ def test_two_directories_on_one_mount(monkeypatch, points, path, other, same):
 @pytest.mark.spec("METHOD-01", "METHOD-03")
 def test_a_mount_hidden_by_a_later_mount_on_a_parent_does_not_count():
     known = [
-        mounts.Mount(1, "8:1", "/", "/"),
-        mounts.Mount(2, "8:2", "/", "/data/inner"),
-        mounts.Mount(3, "8:3", "/", "/data"),  # covers /data/inner
-        mounts.Mount(4, "8:4", "/", "/data/new"),
+        mounts.Mount(1, "8:1", "/", "/", 0),
+        mounts.Mount(2, "8:2", "/", "/data/inner", 1),
+        mounts.Mount(3, "8:3", "/", "/data", 1),  # covers /data/inner
+        mounts.Mount(4, "8:4", "/", "/data/new", 3),
     ]
     assert mounts.containing("/data/inner/x", known).id == 3
     assert mounts.containing("/data/new/x", known).id == 4
     assert mounts.containing("/other", known).id == 1
 
 
+@pytest.mark.spec("METHOD-01", "METHOD-03")
+def test_a_mount_moved_under_a_later_one_counts():
+    """mount --move keeps the place in the list: the parent ids tell"""
+    known = [
+        mounts.Mount(1, "8:1", "/", "/", 0),
+        mounts.Mount(2, "8:2", "/", "/data/inner", 3),  # moved onto mount 3
+        mounts.Mount(3, "8:3", "/", "/data", 1),
+        mounts.Mount(5, "8:5", "/", "/data/inner", 2),  # stacked on it
+    ]
+    assert mounts.containing("/data/inner/x", known).id == 5
+    assert mounts.containing("/data/inner", known[:3]).id == 2
+    assert mounts.containing("/data/y", known).id == 3
+
+
 @pytest.mark.spec("LINK-05", "CONFL-10")
 def test_the_root_of_a_bind_mounted_directory_is_its_mount_point(monkeypatch):
-    known = [mounts.Mount(1, "8:1", "/", "/"), mounts.Mount(2, "8:1", "/srv", "/b")]
+    known = [
+        mounts.Mount(1, "8:1", "/", "/", 0),
+        mounts.Mount(2, "8:1", "/srv", "/b", 1),
+    ]
     monkeypatch.setattr(mounts, "table", lambda: known)
     monkeypatch.setattr(scanner.os.path, "realpath", lambda p: str(p))
     assert scanner.find_mount_point("/b/x/y") == Path("/b")
     assert scanner.find_mount_point("/c") == Path("/")
     monkeypatch.setattr(mounts, "table", lambda: [])
     assert scanner.find_mount_point("/c") == Path("/")
+
+
+@pytest.mark.spec("METHOD-01")
+def test_a_top_mount_listed_as_its_own_parent_is_the_top():
+    known = [mounts.Mount(1, "8:1", "/", "/", 1), mounts.Mount(2, "8:2", "/", "/d", 1)]
+    assert mounts.containing("/x", known).id == 1
+    assert mounts.containing("/d/x", known).id == 2
+
+
+@pytest.mark.spec("SAFE-05")
+def test_only_a_visible_mount_point_cannot_be_removed(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "f").write_text("x")
+    a, f = os.path.realpath(tmp_path / "a"), os.path.realpath(tmp_path / "a" / "f")
+    bound = [mounts.Mount(1, "8:1", "/", "/", 0), mounts.Mount(2, "8:1", "/", f, 1)]
+    hidden = [*bound, mounts.Mount(3, "0:9", "/", a, 1)]  # a tmpfs over a
+
+    assert transfer.removal_error(tmp_path / "a" / "f", bound) == "it is a mount point"
+    assert transfer.removal_error(tmp_path / "a" / "f", hidden) is None

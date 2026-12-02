@@ -16,8 +16,8 @@ def mount_at(monkeypatch):
 
     def make(point):
         known = [
-            mounts.Mount(1, "0:1", "/", "/"),
-            mounts.Mount(2, "0:1", "/", os.path.realpath(point)),
+            mounts.Mount(1, "0:1", "/", "/", 0),
+            mounts.Mount(2, "0:1", "/", os.path.realpath(point), 1),
         ]
         monkeypatch.setattr(mounts, "table", lambda: known)
 
@@ -167,8 +167,8 @@ def test_the_copy_across_a_mount_leaves_links_outside_it(tmp_path, monkeypatch, 
     os.link(src / "a", src / "m" / "b")
     (dst / "m").mkdir(parents=True)
     known = [
-        mounts.Mount(1, "0:1", "/", os.path.realpath(tmp_path)),
-        mounts.Mount(2, "0:1", "/", os.path.realpath(dst / "m")),
+        mounts.Mount(1, "0:1", "/", os.path.realpath(tmp_path), 0),
+        mounts.Mount(2, "0:1", "/", os.path.realpath(dst / "m"), 1),
     ]
     monkeypatch.setattr(mounts, "table", lambda: known)
 

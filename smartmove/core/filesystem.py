@@ -62,6 +62,7 @@ INTO_ITSELF = "Cannot move a directory into itself"
 
 
 PATH_MAX = os.pathconf("/", "PC_PATH_MAX")
+STOPPED = "the run stopped before it was flushed"
 
 
 def _too_long(path) -> bool:
@@ -391,6 +392,8 @@ class CrossFilesystemMover:
             digest = self._materialise_and_commit(
                 pairs, st, materialise, committed, replaceable
             )
+            with signals_deferred():  # committed is queued, or taken back above
+                self._queue_removal(pairs, st, committed, digest)
         except DestinationConflict as conflict:
             self._rollback(committed)
             self._skip(conflict)
@@ -399,13 +402,14 @@ class CrossFilesystemMover:
             self._rollback(committed)
             self._fail(pairs[0][0], f"Copy failed, source kept: {e}")
             return
-
-        self.report.backups_created += sum(1 for c in committed if c.backup)
-        for entry in committed:
-            self.ledger.record(entry.path)
-            if entry.backup is not None:
-                self.ledger.record(entry.backup)
-        self._queue_removal(pairs, st, committed, digest)
+        except BaseException:  # a signal: the group in progress is taken back
+            self._abandon(pairs, committed, STOPPED, counted=False)
+            raise
+        if (
+            len(self._pending) >= SYNC_BATCH_MAX_ENTRIES
+            or self._pending_bytes >= SYNC_BATCH_MAX_BYTES
+        ):
+            self._flush_pending()
 
     def _materialise_and_commit(self, pairs, st, materialise, committed, replaceable):
         """One copy per destination filesystem; links within each filesystem.
@@ -435,16 +439,17 @@ class CrossFilesystemMover:
                 digest = materialise(source, temp, st) or digest
                 for index, dest in enumerate(dests):
                     last = index == len(dests) - 1  # rename it; link the others
-                    committed.append(
-                        commit(
-                            temp,
-                            dest,
-                            dest in replaceable,
-                            self.policy.backup_suffix,
-                            taken=taken,
-                            move=last,
+                    with signals_deferred():  # no commit goes unrecorded
+                        committed.append(
+                            commit(
+                                temp,
+                                dest,
+                                dest in replaceable,
+                                self.policy.backup_suffix,
+                                taken=taken,
+                                move=last,
+                            )
                         )
-                    )
             finally:
                 if remove_quietly(temp):  # else retried by _cleanup_temp_files
                     # pragma: no mutate start (only spares a second unlink at cleanup)
@@ -486,41 +491,50 @@ class CrossFilesystemMover:
         return st.st_size if stat.S_ISREG(st.st_mode) else 0
 
     def _queue_removal(self, pairs, st, committed, digest):
-        self._pending.append((pairs, st, committed, digest))
+        self.report.backups_created += sum(1 for c in committed if c.backup)
+        for entry in committed:
+            self.ledger.record(entry.path)
+            if entry.backup is not None:
+                self.ledger.record(entry.backup)
+        self._pending.append((pairs, st, committed, digest))  # last: see _transfer
         if stat.S_ISREG(st.st_mode):
             self._pending_bytes += st.st_size
-        if (
-            len(self._pending) >= SYNC_BATCH_MAX_ENTRIES
-            or self._pending_bytes >= SYNC_BATCH_MAX_BYTES
-        ):
-            self._flush_pending()
 
     def _flush_pending(self):
         """Make committed destinations durable, then delete their sources"""
         if not self._pending:
             return
-        batch, self._pending, self._pending_bytes = self._pending, [], 0
+        batch = list(self._pending)  # stays pending until handled (SAFE-05)
         try:
             for device, directory in self._sync_targets(batch).items():
                 sync_filesystem(directory, self._sync_fds[device])
         except OSError as e:
+            self._pending, self._pending_bytes = [], 0
             for pairs, _st, committed, _digest in batch:
                 self._abandon(pairs, committed, f"destination flush failed ({e})")
             return
-        for pairs, st, committed, digest in batch:
-            if digest is not None and not self._verified(committed, digest):
-                self._abandon(
-                    pairs, committed, "verification failed: the copy on disk differs"
-                )
-            elif not all(source_unchanged(source, st) for source, _ in pairs):
-                self._abandon(
-                    pairs, committed, "the source changed after it was copied"
-                )
-            else:
-                removed = self._remove_sources(pairs, committed)
-                self.report.record_moved(removed, self._data_size(st), len(pairs) > 1)
-                if removed:
-                    self._record_outside_links(pairs)
+        self._pending_bytes = 0
+        for group in batch:
+            pairs, st, committed, digest = group
+            # re-reading may take long: a signal meanwhile leaves it pending
+            bad_copy = digest is not None and not self._verified(committed, digest)
+            with signals_deferred():  # the rest of a group is handled whole
+                self._pending.remove(group)
+                self._finish(pairs, st, committed, bad_copy)
+
+    def _finish(self, pairs, st, committed, bad_copy):
+        """A flushed group: checked, then its sources removed"""
+        if bad_copy:
+            self._abandon(
+                pairs, committed, "verification failed: the copy on disk differs"
+            )
+        elif not all(source_unchanged(source, st) for source, _ in pairs):
+            self._abandon(pairs, committed, "the source changed after it was copied")
+        else:
+            removed = self._remove_sources(pairs, committed)
+            self.report.record_moved(removed, self._data_size(st), len(pairs) > 1)
+            if removed:
+                self._record_outside_links(pairs)
 
     def _record_outside_links(self, pairs):
         if pairs[0][0] in self._outside_groups:
@@ -528,14 +542,16 @@ class CrossFilesystemMover:
 
     def _discard_pending(self):
         """The run stops: committed copies not yet flushed are taken back"""
-        batch, self._pending, self._pending_bytes = self._pending, [], 0
-        for pairs, _st, committed, _digest in batch:
-            self._abandon(pairs, committed, "the run stopped before it was flushed")
+        with signals_deferred():  # a second signal waits for all of it
+            batch, self._pending, self._pending_bytes = self._pending, [], 0
+            for pairs, _st, committed, _digest in batch:
+                self._abandon(pairs, committed, STOPPED)
 
-    def _abandon(self, pairs, committed, why):
-        """Keep the sources of a committed group and undo its destinations"""
+    def _abandon(self, pairs, committed, why, counted=True):
+        """Keep the sources of a committed group and undo its destinations;
+        counted: its backups were counted already"""
         undone = self._rollback(committed)
-        if undone:  # the backups are the destinations again
+        if undone and counted:  # the backups are the destinations again
             self.report.backups_created -= sum(1 for c in committed if c.backup)
         state = (
             "destination rolled back"
@@ -601,11 +617,6 @@ class CrossFilesystemMover:
                     )
                 )
                 return None
-        for source, _ in pairs:
-            why = self._removal_error(source)
-            if why is not None:
-                self._fail(source, f"Source cannot be removed ({why}), left in place")
-                return None
         for _, dest in pairs:
             # the copy is written under a temporary name first, often longer
             if _too_long(dest) or _too_long(temp_path_in(dest.parent)):
@@ -636,11 +647,19 @@ class CrossFilesystemMover:
             self._skip(conflict)
         if conflicts:
             return None
-        return self._apply_policy(pairs, st, existing)
+        replaceable = self._apply_policy(pairs, st, existing)
+        if replaceable is None:  # skipped or up to date: it stays anyway
+            return None
+        for source, _ in pairs:
+            why = self._removal_error(source)
+            if why is not None:
+                self._fail(source, f"Source cannot be removed ({why}), left in place")
+                return None
+        return replaceable
 
     def _removal_error(self, source):
         try:
-            return removal_error(source, {m.point for m in self._mounts})
+            return removal_error(source, self._mounts)
         except OSError as e:
             return e.strerror
 

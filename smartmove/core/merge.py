@@ -87,7 +87,7 @@ class SameFilesystemMove:
 
     def _removal_error(self, src: Path):
         try:
-            return removal_error(src, {m.point for m in self._mounts})
+            return removal_error(src, self._mounts)
         except OSError as e:
             return e.strerror
 
