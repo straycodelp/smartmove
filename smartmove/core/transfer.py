@@ -51,6 +51,7 @@ def temp_path_in(directory: Path) -> Path:
     return directory / f"{TEMP_PREFIX}{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp"
 
 
+MOUNT_POINT = "Destination is a mount point"
 NOT_A_DIRECTORY = "Destination parent is not a directory"
 
 
@@ -333,11 +334,17 @@ def removal_error(path: Path, mount_table) -> str | None:
         os.lstat(path).st_uid,
     ):
         return "sticky directory, owned by someone else"
-    real = os.path.join(os.path.realpath(parent), path.name)
-    mount = mounts.containing(real, mount_table)
-    if mount is not None and mount.point == real:  # visible, not covered
+    if is_mount_point(path, mount_table):
         return "it is a mount point"
     return None
+
+
+def is_mount_point(path: Path, mount_table) -> bool:
+    """path itself is a visible mount point (a bind-mounted file, say);
+    mount_table as read by mounts.table()"""
+    real = os.path.join(os.path.realpath(path.parent), path.name)
+    mount = mounts.containing(real, mount_table)
+    return mount is not None and mount.point == real  # visible, not covered
 
 
 def check_backup_name(dest: Path, suffix: str) -> None:

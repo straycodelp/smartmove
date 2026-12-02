@@ -190,3 +190,49 @@ def test_the_copy_across_a_mount_leaves_links_outside_it(tmp_path, monkeypatch, 
     else:
         assert moved == ["d", "d/tree", "d/tree/a", "d/tree/m", "d/tree/m/b", "s"]
         assert (dst / "a").read_text() == (dst / "m" / "b").read_text() == "linked"
+
+
+@pytest.mark.spec("CONFL-11", "DRY-02")
+@pytest.mark.parametrize("options", [("-f",), ("-b",), ("-u",)])
+@pytest.mark.parametrize("topology", ["same-fs", "cross-fs"])
+def test_a_destination_file_that_is_a_mount_point_is_skipped(
+    tmp_path, mount_at, options, topology, request
+):
+    if topology == "cross-fs":
+        src, dst = request.getfixturevalue("cross_fs")
+    else:
+        src, dst = tmp_path / "s", tmp_path / "d"
+    (src / "tree").mkdir(parents=True)
+    (src / "tree" / "f").write_text("new")
+    (src / "tree" / "g").write_text("g")
+    (dst / "tree").mkdir(parents=True)
+    (dst / "tree" / "f").write_text("old")
+    os.utime(dst / "tree" / "f", (1, 1))
+    mount_at(dst / "tree" / "f")
+
+    dry = _report("--dry-run", *options, "-T", src / "tree", dst / "tree")
+    real = _report(*options, "-T", src / "tree", dst / "tree")
+
+    assert dry == real
+    assert real[1]["entries_moved"] == 1
+    assert [entry["path"] for entry in real[1]["skipped"]] == [str(dst / "tree" / "f")]
+    assert "mount point" in real[1]["skipped"][0]["reason"]
+    assert (dst / "tree" / "f").read_text() == "old"
+    assert (src / "tree" / "f").read_text() == "new"
+    assert sorted(p.name for p in (dst / "tree").iterdir()) == ["f", "g"]
+
+
+@pytest.mark.spec("LINK-07", "DRY-02")
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)])
+def test_the_split_of_a_group_is_announced(cross_fs, mount_at, dry):
+    src, dst = cross_fs
+    (src / "tree" / "m").mkdir(parents=True)
+    (src / "tree" / "f").write_text("linked")
+    os.link(src / "tree" / "f", src / "tree" / "m" / "g")
+    (dst / "out" / "m").mkdir(parents=True)
+    mount_at(dst / "out" / "m")
+
+    result = run_cli("--json", "--no-progress", *dry, "-T", src / "tree", dst / "out")
+
+    assert result.returncode == 0
+    assert "span 2 destination filesystems" in result.stderr

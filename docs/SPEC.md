@@ -40,7 +40,7 @@ Rules are written in the present tense: "is moved" means "must be moved";
 - **OPER-06** Before anything is touched, the run is refused (exit 1, nothing
   changed) when:
   a) an operand is empty;
-  b) a source does not exist (with several sources: only that source fails,
+  b) a source does not exist or cannot be looked up (with several sources: only that source fails,
      the others are moved; see EXIT-03);
   c) a source is given twice, or lies inside another source of the run;
   d) a directory would move into itself or into one of its subdirectories,
@@ -161,8 +161,9 @@ Every option the command accepts, with the rules that define it.
   therefore end up outside DEST). The scan only runs when a file has more links
   (`st_nlink`) than were found inside the sources. Directories the scan cannot
   read are skipped with one warning; links in them are not found and stay in
-  place, as in LINK-04. Any other scan failure stops the move before anything
-  is touched.
+  place, as in LINK-04. Entries that vanish during the scan are skipped with
+  one warning. Any other scan failure stops the move before anything is
+  touched.
 - **LINK-06** An outside link that lies inside another source of the same run
   is moved to that source's destination, and that source is then reported as
   already moved.
@@ -209,6 +210,8 @@ Every option the command accepts, with the rules that define it.
   warning says to rename one and move it again.
 - **CONFL-10** Source and destination that are the same file (another link of
   the same inode) are a conflict, never a replacement.
+- **CONFL-11** A destination file that is a mount point (e.g. a bind-mounted
+  file) cannot be replaced, whatever the options: it is skipped.
 
 ## 7. Safety and durability (SAFE)
 

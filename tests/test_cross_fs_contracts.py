@@ -1155,6 +1155,43 @@ def test_unreadable_directories_are_skipped_with_one_warning(monkeypatch, caplog
 
 
 @pytest.mark.spec("LINK-05")
+def test_entries_that_vanish_during_the_scan_are_skipped(monkeypatch, caplog):
+    stderr = (
+        b"find: '/fs/tmp/x': No such file or directory\n"
+        b"find: '/fs/private': Permission denied\n"
+        b"find: '/fs/tmp/y': No such file or directory\n"
+    )
+
+    def fake_run(cmd, **kwargs):
+        return _find_result(1, b"1 2 /fs/a\x00", stderr)
+
+    monkeypatch.setattr(fs_module.scanner.subprocess, "run", fake_run)
+    with caplog.at_level(logging.WARNING):
+        index = fs_module.scanner.run_find(Path("/fs"))
+
+    assert index == {(1, 2): [Path("/fs/a")]}
+    assert caplog.messages == [
+        "Scanning /fs for hardlinks: skipped 1 unreadable directories; "
+        "links in them stay in place",
+        "Scanning /fs for hardlinks: 2 entries vanished during the scan",
+    ]
+
+
+@pytest.mark.spec("LINK-05")
+def test_only_vanished_entries_give_no_unreadable_warning(monkeypatch, caplog):
+    def fake_run(cmd, **kwargs):
+        return _find_result(1, b"", b"find: '/fs/x': No such file or directory\n")
+
+    monkeypatch.setattr(fs_module.scanner.subprocess, "run", fake_run)
+    with caplog.at_level(logging.WARNING):
+        assert fs_module.scanner.run_find(Path("/fs")) == {}
+
+    assert caplog.messages == [
+        "Scanning /fs for hardlinks: 1 entries vanished during the scan"
+    ]
+
+
+@pytest.mark.spec("LINK-05")
 def test_any_other_scan_failure_stops_the_move(monkeypatch):
     def fake_run(cmd, **kwargs):
         return _find_result(

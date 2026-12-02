@@ -297,8 +297,11 @@ def check_operands(sources, dest, into_directory, create_parents):
             )
     if len(sources) > 1:  # a single source is checked before it moves anything
         for source in sources:
-            if not os.path.lexists(source):
-                continue  # only that source fails (OPER-06b)
+            try:
+                if not paths.lexists(source):
+                    continue  # only that source fails (OPER-06b)
+            except OSError:
+                continue  # the same
             error = onto_itself_error(source, Path(dest) / Path(source).name)
             if error:
                 raise OperandError(error)

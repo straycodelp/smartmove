@@ -25,6 +25,7 @@ from smartmove.core.ledger import RunLedger
 from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
 from smartmove.core.transfer import (
+    MOUNT_POINT,
     DestinationConflict,
     apply_directory_metadata,
     check_backup_name,
@@ -35,6 +36,7 @@ from smartmove.core.transfer import (
     copy_special,
     copy_symlink,
     disk_digest,
+    is_mount_point,
     planned_backup_name,
     removal_error,
     remove_quietly,
@@ -380,6 +382,7 @@ class CrossFilesystemMover:
             except DestinationConflict as conflict:  # as the real run would
                 self._skip(conflict)
                 return
+            self._by_filesystem(pairs)  # for its warning
             self._print_planned(pairs)
             self.report.record_moved(len(pairs), self._data_size(st), len(pairs) > 1)
             self._record_outside_links(pairs)
@@ -413,6 +416,23 @@ class CrossFilesystemMover:
         ):
             self._flush_pending()
 
+    def _by_filesystem(self, pairs):
+        """The destinations of a group by the filesystem they land on, with a
+        warning when there is more than one (LINK-07)"""
+        if len(pairs) == 1:
+            return {None: [pairs[0][1]]}  # common case: no stat needed
+        by_device = {}
+        for _, dest in pairs:  # a link cannot join two mounts either
+            parent = _nearest_existing(dest.parent)  # a dry run creates nothing
+            key = (os.stat(parent).st_dev, self._mount_of(dest.parent))
+            by_device.setdefault(key, []).append(dest)
+        if len(by_device) > 1:
+            logger.warning(
+                f"Hardlinks of {pairs[0][0]} span {len(by_device)} destination "
+                "filesystems: one copy per filesystem, links kept within each"
+            )
+        return by_device
+
     def _materialise_and_commit(self, pairs, st, materialise, committed, replaceable):
         """One copy per destination filesystem; links within each filesystem.
 
@@ -421,18 +441,7 @@ class CrossFilesystemMover:
         source = pairs[0][0]
         digest = None
         taken = _TakenNames(self.ledger, pairs)
-        if len(pairs) == 1:
-            by_device = {None: [pairs[0][1]]}  # common case: no stat needed
-        else:
-            by_device = {}
-            for _, dest in pairs:  # a link cannot join two mounts either
-                key = (os.stat(dest.parent).st_dev, self._mount_of(dest.parent))
-                by_device.setdefault(key, []).append(dest)
-        if len(by_device) > 1:
-            logger.warning(
-                f"Hardlinks of {source} span {len(by_device)} destination "
-                "filesystems: one copy per filesystem, links kept within each"
-            )
+        by_device = self._by_filesystem(pairs)
         for dests in by_device.values():
             self._watch_writes(dests[0].parent)
             temp = temp_path_in(dests[0].parent)
@@ -645,6 +654,9 @@ class CrossFilesystemMover:
             if dest in self.ledger:
                 reason = self.ledger.conflict_reason(dest)
                 conflicts.append(DestinationConflict(dest, reason))
+                continue
+            if is_mount_point(dest, self._mounts):  # rename(2) cannot replace it
+                conflicts.append(DestinationConflict(dest, MOUNT_POINT))
                 continue
             existing.append((dest, dest_st))
         for conflict in conflicts:

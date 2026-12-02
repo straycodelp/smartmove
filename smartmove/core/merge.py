@@ -22,8 +22,10 @@ from smartmove.core.ledger import RunLedger
 from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
 from smartmove.core.transfer import (
+    MOUNT_POINT,
     NOT_A_DIRECTORY,
     DestinationConflict,
+    is_mount_point,
     planned_backup_name,
     removal_error,
     rename_no_clobber,
@@ -161,6 +163,9 @@ class SameFilesystemMove:
             return
         if dst in self.ledger:
             self._skip(DestinationConflict(dst, self.ledger.conflict_reason(dst)))
+            return
+        if is_mount_point(dst, self._mounts):  # rename(2) cannot replace it
+            self._skip(DestinationConflict(dst, MOUNT_POINT))
             return
         decision = self.policy.decide(src_st, [(dst, dst_st)])
         if decision is Decision.UP_TO_DATE:

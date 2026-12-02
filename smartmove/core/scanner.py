@@ -192,14 +192,22 @@ def run_find(root: Path) -> dict[InodeKey, list[Path]]:
 
 def _check_find_errors(root: Path, result: subprocess.CompletedProcess) -> None:
     lines = os.fsdecode(result.stderr).splitlines()
-    others = [line for line in lines if not line.endswith(": Permission denied")]
+    denied = [line for line in lines if line.endswith(": Permission denied")]
+    vanished = [line for line in lines if line.endswith(": No such file or directory")]
+    others = [line for line in lines if line not in denied and line not in vanished]
     if others or not lines:
         detail = "; ".join(others) or "no error message"
         raise RuntimeError(
             f"Scanning {root} for hardlinks failed "
             f"(find exit status {result.returncode}): {detail}"
         )
-    logger.warning(
-        f"Scanning {root} for hardlinks: skipped {len(lines)} unreadable "
-        "directories; links in them stay in place"
-    )
+    if denied:
+        logger.warning(
+            f"Scanning {root} for hardlinks: skipped {len(denied)} unreadable "
+            "directories; links in them stay in place"
+        )
+    if vanished:  # removed by someone else meanwhile: nothing left to move
+        logger.warning(
+            f"Scanning {root} for hardlinks: {len(vanished)} entries vanished "
+            "during the scan"
+        )

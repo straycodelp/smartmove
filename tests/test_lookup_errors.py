@@ -19,9 +19,13 @@ def _stat_failing(monkeypatch, code):
         raise OSError(code, os.strerror(code), str(path))
 
     monkeypatch.setattr(paths.os, "stat", stat)
+    monkeypatch.setattr(paths.os, "lstat", stat)
 
 
-@pytest.mark.parametrize("check", [paths.exists, paths.is_dir])
+CHECKS = [paths.exists, paths.is_dir, paths.lexists]
+
+
+@pytest.mark.parametrize("check", CHECKS)
 @pytest.mark.parametrize("code", [errno.EACCES, errno.EIO, errno.EPERM])
 def test_a_failed_lookup_is_raised(tmp_path, monkeypatch, check, code):
     _stat_failing(monkeypatch, code)
@@ -32,7 +36,7 @@ def test_a_failed_lookup_is_raised(tmp_path, monkeypatch, check, code):
     assert raised.value.errno == code
 
 
-@pytest.mark.parametrize("check", [paths.exists, paths.is_dir])
+@pytest.mark.parametrize("check", CHECKS)
 @pytest.mark.parametrize(
     "code", [errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP]
 )
@@ -102,3 +106,27 @@ def test_a_destination_that_cannot_be_looked_up_stops_the_move(shut):
     assert result.returncode == 1
     assert "Permission denied" in result.stderr
     assert (shut / "s" / "f").read_text() == "f"
+
+
+@not_as_root
+@pytest.mark.spec("OPER-06")
+def test_a_source_that_cannot_be_looked_up_is_not_called_missing(shut):
+    result = run_cli("--no-progress", shut / "r" / "f", shut / "s" / "g")
+
+    assert result.returncode == 1
+    assert "Permission denied" in result.stderr
+    assert "does not exist" not in result.stderr
+    assert sorted(os.listdir(shut / "s")) == ["f"]
+
+
+@not_as_root
+@pytest.mark.spec("OPER-06", "OPER-07")
+def test_only_the_source_that_cannot_be_looked_up_fails(shut):
+    (shut / "t").mkdir()
+
+    result = run_cli("--no-progress", shut / "s" / "f", shut / "r" / "x", shut / "t")
+
+    assert result.returncode == 1
+    assert "Permission denied" in result.stderr
+    assert "does not exist" not in result.stderr
+    assert (shut / "t" / "f").read_text() == "f"

@@ -49,8 +49,12 @@ may change behaviour.
 - Directories lost owner, permissions and modification time.
 - Names with newlines or non-UTF-8 bytes broke hardlink detection.
 - Hardlinked data was counted once per link in the free-space check.
-- The hardlink scan failed on any unreadable directory of the filesystem;
-  unreadable directories are now skipped with a warning.
+- The hardlink scan failed on any unreadable directory of the filesystem, or on
+  a file deleted while it ran; both are now skipped with a warning.
+- A source or target that could not be looked up (no search permission) was
+  reported as missing.
+- A destination file that is a mount point failed to be replaced while a dry
+  run reported it as replaced; it is now skipped in both.
 - Under sudo, `-p` gave only the deepest created directory to the invoking
   user; its new parents stayed owned by root. Without sudo, created directories
   lost the group of a setgid parent.

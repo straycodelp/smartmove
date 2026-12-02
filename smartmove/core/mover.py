@@ -119,7 +119,11 @@ class FileMover:
         )
         if self.already_moved:
             return
-        if not os.path.lexists(self.source_path):
+        try:
+            found = paths.lexists(self.source_path)
+        except OSError as e:
+            raise ValueError(f"Cannot access source {source_path}: {e.strerror}") from e
+        if not found:
             raise ValueError(f"Source does not exist: {source_path}")
         error = onto_itself_error(self.source_path, self.dest_path)
         if error:

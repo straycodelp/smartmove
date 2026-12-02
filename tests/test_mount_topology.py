@@ -154,3 +154,28 @@ def test_a_merge_into_a_tree_holding_a_mount_point(tmp_path, loopfs):
     assert document["method"] == "mixed"
     assert _files(dst) == {"a": "a", "sub/b": "b"}
     assert not src.exists()
+
+
+@pytest.mark.spec("CONFL-11", "DRY-02")
+def test_a_bind_mounted_destination_file_is_skipped(tmp_path):
+    src, dst = tmp_path / "src" / "tree", tmp_path / "dst" / "tree"
+    src.mkdir(parents=True)
+    dst.mkdir(parents=True)
+    (src / "conf").write_text("new")
+    (tmp_path / "real").write_text("old")
+    (dst / "conf").write_text("")
+    subprocess.run(
+        ["mount", "--bind", str(tmp_path / "real"), str(dst / "conf")], check=True
+    )
+    try:
+        dry_code, dry, _ = _report("--dry-run", "-f", "-T", src, dst)
+        code, real, document = _report("-f", "-T", src, dst)
+        mounted = (dst / "conf").read_text()
+    finally:
+        subprocess.run(["umount", "-l", str(dst / "conf")], capture_output=True)
+
+    assert (dry_code, dry) == (code, real)
+    assert real["skipped"] == 1 and real["failed"] == 0
+    assert "mount point" in document["skipped"][0]["reason"]
+    assert mounted == "old"
+    assert (src / "conf").read_text() == "new"
