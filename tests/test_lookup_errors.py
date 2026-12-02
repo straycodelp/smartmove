@@ -130,3 +130,23 @@ def test_only_the_source_that_cannot_be_looked_up_fails(shut):
     assert "Permission denied" in result.stderr
     assert "does not exist" not in result.stderr
     assert (shut / "t" / "f").read_text() == "f"
+
+
+@not_as_root
+@pytest.mark.spec("OPER-06")
+def test_a_source_that_cannot_be_looked_up_does_not_hide_later_checks(shut):
+    (shut / "a").mkdir()
+    (shut / "a" / "f").write_text("f")
+    (shut / "d" / "t").mkdir(parents=True)
+
+    result = run_cli(
+        "--no-progress",
+        shut / "r" / "x",
+        shut / "a" / "f",
+        shut / "d",
+        shut / "d" / "t",
+    )
+
+    assert result.returncode == 1
+    assert "Cannot move a directory into itself" in result.stderr
+    assert (shut / "a" / "f").read_text() == "f"

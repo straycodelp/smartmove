@@ -236,3 +236,41 @@ def test_the_split_of_a_group_is_announced(cross_fs, mount_at, dry):
 
     assert result.returncode == 0
     assert "span 2 destination filesystems" in result.stderr
+
+
+@pytest.mark.spec("LINK-07")
+def test_links_on_one_filesystem_are_not_announced_as_split(cross_fs):
+    src, dst = cross_fs
+    (src / "tree" / "m").mkdir(parents=True)
+    (src / "tree" / "f").write_text("linked")
+    os.link(src / "tree" / "f", src / "tree" / "m" / "g")
+
+    result = run_cli("--no-progress", "-T", src / "tree", dst / "out")
+
+    assert result.returncode == 0
+    assert "span" not in result.stderr
+    assert (dst / "out" / "f").stat().st_ino == (dst / "out" / "m" / "g").stat().st_ino
+
+
+@pytest.mark.spec("CONFL-11")
+def test_every_link_that_lands_on_a_mount_point_is_reported(cross_fs, monkeypatch):
+    src, dst = cross_fs
+    (src / "tree").mkdir()
+    (src / "tree" / "f").write_text("new")
+    os.link(src / "tree" / "f", src / "tree" / "g")
+    (dst / "tree").mkdir()
+    for name in ("f", "g"):
+        (dst / "tree" / name).write_text("old")
+    known = [mounts.Mount(1, "0:1", "/", "/", 0)] + [
+        mounts.Mount(n, "0:1", "/", os.path.realpath(dst / "tree" / name), 1)
+        for n, name in ((2, "f"), (3, "g"))
+    ]
+    monkeypatch.setattr(mounts, "table", lambda: known)
+
+    code, counts = _report("-f", "-T", src / "tree", dst / "tree")
+
+    assert sorted(entry["path"] for entry in counts["skipped"]) == [
+        str(dst / "tree" / "f"),
+        str(dst / "tree" / "g"),
+    ]
+    assert (src / "tree" / "f").read_text() == "new"
