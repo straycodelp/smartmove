@@ -104,11 +104,11 @@ def test_help_documents_every_option(monkeypatch):
     for help_text in HELP.values():
         assert help_text in text
     assert "--outside-links {leave,move}" in text
-    assert "\nCross-filesystem file mover with hardlink preservation\n" in text
+    assert "\nMove files like mv, also across filesystems, keeping hardlinks\n" in text
     assert text.endswith(
         "\nExample: smv /mnt/ssd/movie /mnt/hdd/ --dry-run. Exit status: 0 all moved, "
-        "1 error, 2 entries skipped, 130/143 interrupted. Full behaviour: "
-        "docs/SPEC.md\n"
+        "1 error, 2 entries skipped, 129/130/143 interrupted. Full behaviour: "
+        "https://github.com/straycodelp/smartmove/blob/main/docs/SPEC.md\n"
     )
 
 

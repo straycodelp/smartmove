@@ -39,7 +39,7 @@ DRIVER = textwrap.dedent("""
 
     for name in (
         "unlink", "rename", "replace", "link", "mkdir", "symlink", "rmdir",
-        "chmod", "utime", "lchown", "mkfifo", "open", "remove",
+        "chmod", "utime", "chown", "lchown", "mkfifo", "mknod", "open", "remove",
     ):
         wrap(os, name)
     wrap(shutil, "copyfile")

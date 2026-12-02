@@ -22,13 +22,13 @@ may change behaviour.
 - Existing destination files are skipped unless `-f`, `-b`, `-u` or `-i` is given.
 - Hardlinks outside the sources stay in place unless `--outside-links=move`.
 - Same filesystem: moving onto an existing directory merges the two.
-- Exit status: 2 when entries were skipped; 1 for usage errors; 130 and 143 when
-  interrupted.
+- Exit status: 2 when entries were skipped; 1 for usage errors; 130, 143 and
+  129 when interrupted by SIGINT, SIGTERM and SIGHUP.
 - Warnings are shown without `-v`.
 - One line per action only with `-v`; without it, a dry run says so in its first
   line.
 - Sources are deleted only after the destination filesystem has been flushed
-  (`syncfs`, every 1,000 entries or 512 MiB).
+  (`syncfs`, every 1000 entries or 512 MiB).
 - The filesystem-wide `find` runs only with `--outside-links=move`, and only when
   a hardlinked file has links outside the sources.
 
@@ -52,11 +52,11 @@ may change behaviour.
 - Names with newlines or non-UTF-8 bytes broke hardlink detection.
 - Hardlinked data was counted once per link in the free-space check.
 - The hardlink scan failed on any unreadable directory of the filesystem, or on
-  a file deleted while it ran; both are now skipped with a warning.
-- A source or target that could not be looked up (no search permission) was
-  reported as missing.
+  a file deleted while it ran.
+- A source or destination that could not be looked up (no search permission)
+  was reported as missing.
 - A destination file that is a mount point failed to be replaced while a dry
-  run reported it as replaced; it is now skipped in both.
+  run reported it as replaced.
 - Under sudo, `-p` gave only the deepest created directory to the invoking
   user; its new parents stayed owned by root. Without sudo, created directories
   lost the group of a setgid parent.
@@ -72,7 +72,7 @@ may change behaviour.
 
 - `--source-scope`: scan for hardlinks only inside the source.
 - `--no-hardlink-scan`: no hardlink detection.
-- Filesystem detection before the scan: skipped on vfat, fat32 and exFAT, a
+- Filesystem detection before the scan: skipped on FAT and exFAT, a
   warning on NTFS; `fuseblk` mounts resolved with `blkid`.
 
 ### Changed

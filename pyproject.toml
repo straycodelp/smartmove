@@ -1,22 +1,27 @@
 [build-system]
-requires = ["setuptools>=45", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "smartmove"
 version = "0.4.0"
-description = "Cross-filesystem file mover with hardlink preservation"
+description = "Move files like mv, also across filesystems, keeping hardlinks; sources are deleted only after a flushed copy"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["mv", "move", "hardlink", "filesystem", "mergerfs", "cli"]
 authors = [
     {name = "Leonardo Puccio", email = "me@leonardopuccio.dev"}
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Environment :: Console",
     "Intended Audience :: System Administrators",
     "Topic :: System :: Filesystems",
+    "Topic :: Utilities",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -38,6 +43,9 @@ dev = [
 
 [project.urls]
 Homepage = "https://github.com/straycodelp/smartmove"
+Documentation = "https://github.com/straycodelp/smartmove/blob/main/docs/SPEC.md"
+Changelog = "https://github.com/straycodelp/smartmove/blob/main/CHANGELOG.md"
+Issues = "https://github.com/straycodelp/smartmove/issues"
 
 [project.scripts]
 smv = "smartmove.cli:main"

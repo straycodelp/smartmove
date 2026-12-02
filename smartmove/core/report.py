@@ -67,7 +67,7 @@ class MoveReport:
     @property
     def exit_code(self) -> int:
         if self.interrupted is not None:
-            return 128 + self.interrupted  # shell convention: 130, 143
+            return 128 + self.interrupted  # shell convention: 129, 130, 143
         if self.failed or self.error is not None:
             return EXIT_FAILED
         if self.skipped:
