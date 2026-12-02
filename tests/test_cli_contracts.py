@@ -454,3 +454,23 @@ def test_the_question_and_its_answers(tmp_path, answer, echo, replaced):
 
     assert result.stderr == f"smv: overwrite '{tmp_path / 'b'}'? [y/N] {echo}"
     assert (tmp_path / "b").read_text() == ("new" if replaced else "old")
+
+
+@pytest.mark.spec("OUT-04", "EXIT-01")
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("-f", "-i", "a", "b"),
+        ("--debug", "a", "b"),
+        (),
+        ("--outside-links=maybe", "a", "b"),
+    ],
+    ids=["exclusive", "debug", "no-path", "bad-value"],
+)
+def test_a_usage_error_still_prints_one_json_document(argv):
+    result = run_cli("--json", *argv)
+
+    document = json.loads(result.stdout)
+    assert result.returncode == 1
+    assert document["status"] == "error" and document["exit_code"] == 1
+    assert document["error"] and document["error"] in result.stderr

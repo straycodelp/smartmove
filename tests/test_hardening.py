@@ -11,7 +11,7 @@ import pytest
 from cli_runner import run_cli
 
 from smartmove import cli
-from smartmove.core import transfer
+from smartmove.core import filesystem, transfer
 
 SPECIAL_BITS = stat.S_ISUID | stat.S_ISGID
 
@@ -149,3 +149,124 @@ def test_a_failed_flush_names_the_directory(cross_fs, monkeypatch):
     assert result.returncode == 1
     assert f"'{dst}'" in result.stderr
     assert (src / "f").exists()
+
+
+@pytest.mark.spec("SAFE-05", "EXIT-04")
+def test_an_interruption_waits_until_the_rollback_is_done(monkeypatch):
+    from smartmove.core import filesystem as fs_module
+
+    undone = []
+
+    def undo(entry):
+        if not undone:
+            signal.raise_signal(signal.SIGINT)
+        undone.append(entry)
+        return True
+
+    monkeypatch.setattr(fs_module, "undo_commit", undo)
+    mover = object.__new__(fs_module.CrossFilesystemMover)
+    with cli.interruptible():
+        with pytest.raises(cli.Interrupted):
+            mover._rollback(["a", "b", "c"])
+    assert undone == ["c", "b", "a"]
+
+
+@pytest.mark.spec("LINK-02", "LINK-06", "DRY-02")
+def test_a_link_that_would_land_inside_another_link_is_not_moved(cross_fs):
+    """p0/tree/a~ and p1/tree/a~/a are one inode: a~ cannot be both"""
+    src, dst = cross_fs
+    (src / "p0" / "tree").mkdir(parents=True)
+    (src / "p1" / "tree" / "a~").mkdir(parents=True)
+    (src / "p0" / "tree" / "a~").write_text("linked")
+    os.link(src / "p0" / "tree" / "a~", src / "p1" / "tree" / "a~" / "a")
+    sources = (src / "p0" / "tree", src / "p1" / "tree")
+
+    documents = []
+    for dry in (("--dry-run",), ()):
+        result = run_cli(*dry, "--json", "--no-progress", *sources, f"{dst}/")
+        documents.append(json.loads(result.stdout))
+
+    keys = ("exit_code", "entries_moved", "hardlink_groups", "skipped")
+    assert [{k: d[k] for k in keys} for d in documents][0] == {
+        k: documents[1][k] for k in keys
+    }
+    assert documents[1]["moves"][0]["skipped"] == [
+        {
+            "path": str(dst / "tree" / "a~" / "a"),
+            "reason": "A link would be placed inside another link of its group",
+        }
+    ]
+    assert (src / "p0" / "tree" / "a~").read_text() == "linked"
+    assert (src / "p1" / "tree" / "a~" / "a").read_text() == "linked"
+
+
+@pytest.mark.spec("SAFE-05", "SAFE-06", "LINK-05")
+@pytest.mark.parametrize(
+    "stop, code",
+    [
+        (RuntimeError("Scanning / for hardlinks failed"), 1),
+        (cli.Interrupted(signal.SIGTERM), 143),
+        (BrokenPipeError(32, "Broken pipe"), 1),
+    ],
+    ids=["error", "signal", "output"],
+)
+def test_a_run_that_stops_halfway_takes_back_unflushed_copies(
+    cross_fs, monkeypatch, stop, code
+):
+    src, dst = cross_fs
+    (src / "tree").mkdir()
+    for name in "abc":
+        (src / "tree" / name).write_text(name)
+    real_move_entry = filesystem.CrossFilesystemMover.move_entry
+    calls = []
+
+    def move_entry(self, source, dest):
+        calls.append(source)
+        if len(calls) == 3:
+            raise stop
+        real_move_entry(self, source, dest)
+
+    monkeypatch.setattr(filesystem.CrossFilesystemMover, "move_entry", move_entry)
+
+    result = run_cli("--no-progress", src / "tree", dst)
+
+    assert result.returncode == code
+    assert sorted(os.listdir(src / "tree")) == ["a", "b", "c"]
+    assert [p for p in (dst / "tree").rglob("*") if p.is_file()] == []
+
+
+@pytest.mark.spec("CONFL-05", "DRY-02", "ENTRY-04")
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)])
+@pytest.mark.parametrize("same_fs", [False, True], ids=["cross-fs", "same-fs"])
+def test_a_backup_name_longer_than_a_name_can_be_is_a_conflict(
+    cross_fs, tmp_path, same_fs, dry
+):
+    src, dst = (tmp_path / "s", tmp_path / "d") if same_fs else cross_fs
+    name = "n" * 255
+    for base, content in ((src, "new"), (dst, "old")):
+        base.mkdir(exist_ok=True)
+        (base / name).write_text(content)
+
+    result = run_cli("-b", "--json", "--no-progress", *dry, src / name, dst / name)
+
+    assert result.returncode == 2, result.stderr
+    assert json.loads(result.stdout)["skipped"] == [
+        {"path": str(dst / name), "reason": "Backup name too long"}
+    ]
+    assert (src / name).read_text() == "new" and (dst / name).read_text() == "old"
+
+
+@pytest.mark.spec("CONFL-05", "SAFE-05", "OUT-03")
+def test_a_backup_put_back_is_not_counted(cross_fs, monkeypatch):
+    src, dst = cross_fs
+    (src / "f").write_text("new")
+    (dst / "f").write_text("old")
+    monkeypatch.setattr(filesystem, "source_unchanged", lambda source, st: False)
+
+    result = run_cli("-b", "--json", "--no-progress", src / "f", dst / "f")
+
+    document = json.loads(result.stdout)
+    assert result.returncode == 1
+    assert document["backups_created"] == 0 and len(document["failed"]) == 1
+    assert (dst / "f").read_text() == "old" and not (dst / "f~").exists()
+    assert (src / "f").read_text() == "new"

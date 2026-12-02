@@ -37,7 +37,14 @@ class SmvArgumentParser(argparse.ArgumentParser):
 
     def error(self, message):
         self.print_usage(sys.stderr)
+        if _asks_for_json(sys.argv[1:]):  # OUT-04, also before the run starts
+            print(json.dumps(MoveReport(error=message).to_dict(), indent=2))
         sys.exit(f"{self.prog}: error: {message}")  # exit status 1
+
+
+def _asks_for_json(argv) -> bool:
+    options = argv[: argv.index("--")] if "--" in argv else argv
+    return "--json" in options
 
 
 def build_parser() -> argparse.ArgumentParser:

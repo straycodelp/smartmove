@@ -17,8 +17,10 @@ import hashlib
 import logging
 import os
 import shutil
+import signal
 import stat
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -45,6 +47,9 @@ class DestinationConflict(Exception):
 def temp_path_in(directory: Path) -> Path:
     """Short unique temp name (independent of the final name's length)"""
     return directory / f"{TEMP_PREFIX}{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp"
+
+
+NOT_A_DIRECTORY = "Destination parent is not a directory"
 
 
 def check_destination(dest: Path, force: bool, view=os, root=None) -> None:
@@ -79,9 +84,7 @@ def _check_parents(parent: Path, view, root) -> None:
         except FileNotFoundError:
             return  # created later, under real directories
         if not stat.S_ISDIR(st.st_mode):
-            raise DestinationConflict(
-                component, "Destination parent is not a directory"
-            )
+            raise DestinationConflict(component, NOT_A_DIRECTORY)
 
 
 def _check_nearest_ancestor(ancestor: Path, view) -> None:
@@ -101,7 +104,7 @@ def _check_nearest_ancestor(ancestor: Path, view) -> None:
             if e.errno != errno.ELOOP:
                 raise
             break  # a symlink loop
-    raise DestinationConflict(ancestor, "Destination parent is not a directory")
+    raise DestinationConflict(ancestor, NOT_A_DIRECTORY)
 
 
 def _lexists(view, path) -> bool:
@@ -293,9 +296,43 @@ def backup_names(dest: Path, suffix: str):
         yield dest.with_name(f"{dest.name}.~{number}~")
 
 
+NAME_MAX = 255  # bytes in one name, on Linux filesystems
+
+
+def _check_name_length(dest: Path, candidate: Path) -> None:
+    """Names are tried in order: none is tried past one that cannot exist"""
+    if len(os.fsencode(candidate.name)) > NAME_MAX:
+        raise DestinationConflict(dest, "Backup name too long")
+
+
+def removal_error(path: Path, mount_points) -> str | None:
+    """Why path could not be removed from its directory, if it is known in
+    advance; mount_points are the real paths of the mounts"""
+    parent = path.parent
+    if not os.access(parent, os.W_OK | os.X_OK):
+        return "no permission in its directory"
+    parent_st = os.stat(parent)
+    euid = os.geteuid()
+    if parent_st.st_mode & stat.S_ISVTX and euid not in (
+        0,
+        parent_st.st_uid,
+        os.lstat(path).st_uid,
+    ):
+        return "sticky directory, owned by someone else"
+    if os.path.join(os.path.realpath(parent), path.name) in mount_points:
+        return "it is a mount point"
+    return None
+
+
+def check_backup_name(dest: Path, suffix: str) -> None:
+    """Raise DestinationConflict if no backup name of dest can exist"""
+    _check_name_length(dest, next(backup_names(dest, suffix)))
+
+
 def planned_backup_name(dest: Path, suffix: str, view, taken) -> Path:
     """The name take_backup() would choose; used by dry runs (DRY-02)"""
     for candidate in backup_names(dest, suffix):
+        _check_name_length(dest, candidate)
         if candidate not in taken and not _lexists(view, candidate):
             return candidate
     raise DestinationConflict(dest, "No free backup name")
@@ -310,6 +347,7 @@ def take_backup(dest: Path, suffix: str, taken=None) -> Path:
     never reused; see CONFL-09).
     """
     for candidate in backup_names(dest, suffix):
+        _check_name_length(dest, candidate)
         if (taken is not None and candidate in taken) or os.path.lexists(candidate):
             continue
         try:
@@ -435,6 +473,18 @@ def commit(
         remove_quietly(staged)
         raise
     return Committed(final, replaced=True)
+
+
+@contextmanager
+def signals_deferred():
+    """SIGINT, SIGTERM and SIGHUP wait until the block ends, then act: undoing
+    commits must not stop halfway (SAFE-05)"""
+    deferred = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, deferred)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def undo_commit(committed: Committed) -> bool:

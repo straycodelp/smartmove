@@ -17,12 +17,15 @@ import os
 import stat
 from pathlib import Path
 
+from smartmove.core import mounts
 from smartmove.core.ledger import RunLedger
 from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
 from smartmove.core.transfer import (
+    NOT_A_DIRECTORY,
     DestinationConflict,
     planned_backup_name,
+    removal_error,
     rename_no_clobber,
     rename_replacing,
 )
@@ -44,6 +47,7 @@ class SameFilesystemMove:
         report: MoveReport,
         print_action,
         ledger: RunLedger,
+        copy,
     ):
         # Local import: filesystem imports this package's modules too
         from smartmove.core.filesystem import normalize_path
@@ -56,6 +60,9 @@ class SameFilesystemMove:
         self.report = report
         self._print_action = print_action
         self._merged_dirs = []  # source dirs whose contents were merged
+        self._copy = copy  # copy(src, dst) across a mount point (METHOD-03)
+        self._mounts = mounts.table()
+        self._mount_ids: dict[Path, object] = {}
 
     def run(self) -> None:
         source_is_dir = stat.S_ISDIR(os.lstat(self.source).st_mode)
@@ -78,7 +85,34 @@ class SameFilesystemMove:
             self._move_entry(src_dir / name, dst_dir / name, src_is_dir)
         self._merged_dirs.append(src_dir)
 
+    def _removal_error(self, src: Path):
+        try:
+            return removal_error(src, {m.point for m in self._mounts})
+        except OSError as e:
+            return e.strerror
+
+    def _mount_id(self, directory: Path):
+        if directory not in self._mount_ids:
+            mount = mounts.containing(os.path.realpath(directory), self._mounts)
+            self._mount_ids[directory] = None if mount is None else mount.id
+        return self._mount_ids[directory]
+
+    def _crosses_mount(self, src: Path, dst: Path) -> bool:
+        if src == self.source:
+            return False  # the top entry was checked by the caller
+        here, there = self._mount_id(src.parent), self._mount_id(dst.parent)
+        return here is not None and there is not None and here != there
+
+    def _copy_entry(self, src: Path, dst: Path) -> None:
+        try:
+            self._copy(src, dst)
+        except Exception as e:
+            self._fail(src, f"Copy across a mount point failed, source kept: {e}")
+
     def _move_entry(self, src: Path, dst: Path, src_is_dir: bool) -> None:
+        if self._crosses_mount(src, dst):
+            self._copy_entry(src, dst)
+            return
         try:
             dst_st = self.ledger.lstat(dst)  # the dry-run view in a dry run
         except FileNotFoundError:
@@ -88,6 +122,12 @@ class SameFilesystemMove:
                 is_dir=src_is_dir,
                 replace=False,  # pragma: no mutate (None is False)
             )
+            return
+        except NotADirectoryError:  # CONFL-01: a file where a directory is due
+            self._skip(DestinationConflict(self._file_above(dst), NOT_A_DIRECTORY))
+            return
+        except OSError as e:  # e.g. longer than PATH_MAX
+            self._fail(src, f"Cannot check the destination {dst}: {e}")
             return
         dst_is_dir = stat.S_ISDIR(dst_st.st_mode)
         if src_is_dir and dst_is_dir:
@@ -100,6 +140,16 @@ class SameFilesystemMove:
             )
         else:
             self._resolve_existing_file(src, dst, dst_st)
+
+    def _file_above(self, dst: Path) -> Path:
+        """The nearest ancestor of dst that is not a directory"""
+        for parent in dst.parents:
+            try:
+                if not stat.S_ISDIR(self.ledger.lstat(parent).st_mode):
+                    return parent
+            except OSError:
+                continue
+        return dst.parent  # pragma: no mutate (only if it changed meanwhile)
 
     def _resolve_existing_file(self, src: Path, dst: Path, dst_st) -> None:
         src_st = os.lstat(src)
@@ -131,11 +181,19 @@ class SameFilesystemMove:
             )
 
     def _rename(self, src: Path, dst: Path, *, is_dir: bool, replace: bool) -> None:
+        why = self._removal_error(src)
+        if why is not None:  # known in advance: a dry run says so as well
+            self._fail(src, f"Source cannot be removed ({why}), left in place")
+            return
         action = f"{src} → {dst}"
         if self.dry_run:
+            try:
+                self._plan(src, dst, is_dir, replace)
+            except DestinationConflict as conflict:  # as the real run would
+                self._skip(conflict)
+                return
             verb = "Would replace" if replace else "Would move"
             self._print_action(f"{verb}: {action}")
-            self._plan(src, dst, is_dir, replace)
             self.report.entries_moved += 1
             return
         try:
@@ -157,8 +215,10 @@ class SameFilesystemMove:
         except OSError as e:
             if e.errno == errno.EXDEV and src == self.source:
                 raise CrossDeviceRename() from e
-            hint = " (crosses a mount point)" if e.errno == errno.EXDEV else ""
-            self._fail(src, f"Move failed{hint}, source kept: {e}")
+            if e.errno == errno.EXDEV:
+                self._copy_entry(src, dst)  # a mount the table did not show
+                return
+            self._fail(src, f"Move failed, source kept: {e}")
             return
         if is_dir:
             self.ledger.record_tree(dst)

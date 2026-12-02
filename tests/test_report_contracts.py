@@ -183,3 +183,13 @@ def test_aggregate_keeps_the_interrupting_signal():
 
 def test_aggregate_without_interruption():
     assert MoveReport.aggregate([_move(), _move()], "/d").interrupted is None
+
+
+@pytest.mark.spec("OUT-03", "METHOD-03")
+def test_summary_line_of_a_move_partly_copied():
+    report = MoveReport(method="mixed", entries_moved=3, bytes_copied=2 * MIB)
+
+    assert report.summary_line() == (
+        "Moved 3 entries, 2.0 MiB copied, the rest renamed in place, "
+        "0 hardlink groups; 0 skipped, 0 failed"
+    )

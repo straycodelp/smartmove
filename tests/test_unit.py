@@ -39,8 +39,9 @@ class TestCrossFilesystemMover(unittest.TestCase):
             show_progress=False,
         )
 
-    def test_mount_point_detection(self):
-        # Test with mock mount point
+    @patch("smartmove.core.mounts.table", return_value=[])
+    def test_mount_point_detection(self, _table):
+        # Without a mount table: the nearest ancestor that is a mount point
         with patch("os.path.ismount") as mock_ismount:
             # Simulate mount point at /mnt/test
             def ismount_side_effect(path):
@@ -56,7 +57,8 @@ class TestCrossFilesystemMover(unittest.TestCase):
                 )
                 self.assertEqual(mount_point, Path("/mnt/test"))
 
-    def test_mount_point_detection_root_fallback(self):
+    @patch("smartmove.core.mounts.table", return_value=[])
+    def test_mount_point_detection_root_fallback(self, _table):
         with patch("os.path.ismount", side_effect=lambda path: path == "/"):
             with patch("os.path.realpath", return_value="/some/path"):
                 mount_point = self.mover._find_mount_point(Path("/some/path"))

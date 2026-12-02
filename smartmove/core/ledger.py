@@ -122,9 +122,9 @@ class RunLedger:
         """In a dry run: the real path whose metadata the planned path will have"""
         if path in self._virtual:
             return self._virtual[path]
-        for tree, source in self._virtual_trees.items():
-            if tree in path.parents:
-                return source / path.relative_to(tree)
+        for tree in path.parents:  # the innermost renamed tree
+            if tree in self._virtual_trees:
+                return self._virtual_trees[tree] / path.relative_to(tree)
         if path in self.moved_sources:
             raise FileNotFoundError(2, "moved earlier in this (dry) run", str(path))
         return path

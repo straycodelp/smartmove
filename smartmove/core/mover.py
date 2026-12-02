@@ -7,7 +7,13 @@ import os
 import stat
 from pathlib import Path
 
-from smartmove.core.filesystem import CrossFilesystemMover, normalize_path
+from smartmove.core import mounts
+from smartmove.core.filesystem import (
+    INTO_ITSELF,
+    CrossFilesystemMover,
+    _nearest_existing,
+    normalize_path,
+)
 from smartmove.core.ledger import RunLedger
 from smartmove.core.merge import CrossDeviceRename, SameFilesystemMove
 from smartmove.core.policy import ConflictPolicy
@@ -21,7 +27,8 @@ logger = logging.getLogger(__name__)
 def onto_itself_error(source, dest):
     """Why moving source to dest would destroy or nest it in itself, or None.
 
-    Directories are compared by identity, so a bind mount hides nothing.
+    Directories are compared by identity, so a bind mount hides nothing; a
+    mount inside the source that shows the destination counts too.
     """
     real_source, real_dest = normalize_path(source), normalize_path(dest)
     source_st = os.lstat(real_source)
@@ -32,10 +39,21 @@ def onto_itself_error(source, dest):
             except OSError:
                 continue  # created by the move
             if os.path.samestat(st, source_st):
-                return f"Cannot move a directory into itself: {source} -> {dest}"
+                return f"{INTO_ITSELF}: {source} -> {dest}"
+        if mounts.reachable_from(real_source, _nearest_existing(real_dest)):
+            return f"{INTO_ITSELF} (mounted inside it): {source} -> {dest}"
     if os.path.lexists(real_dest) and os.path.samestat(source_st, os.lstat(real_dest)):
         return f"'{source}' and '{dest}' are the same file"
     return None
+
+
+def same_mount(path, other) -> bool:
+    """Whether two existing directories are on one mount; without mount
+    information, assume they are (st_dev was compared already)"""
+    table = mounts.table()
+    here = mounts.containing(os.path.realpath(path), table)
+    there = mounts.containing(os.path.realpath(other), table)
+    return here is None or there is None or here.id == there.id
 
 
 class FileMover:
@@ -132,22 +150,19 @@ class FileMover:
         return self.source_path.is_dir() and not self.source_path.is_symlink()
 
     def _detect_same_filesystem(self):
-        """Check if source and destination are on same filesystem"""
+        """Whether rename(2) can move the source: same mount, not only the same
+        filesystem (two bind mounts of one filesystem are not, METHOD-03)"""
         try:
             source_dev = os.lstat(self.source_path).st_dev
-
-            dest_check = self.dest_path.parent
-            while not dest_check.exists() and dest_check.parent != dest_check:
-                dest_check = dest_check.parent
-
+            dest_check = _nearest_existing(self.dest_path.parent)
             dest_dev = dest_check.stat().st_dev
-            logger.debug(f"Source dev: {source_dev}, Dest dev: {dest_dev}")
-
-            return source_dev == dest_dev
-
         except OSError as e:
             logger.debug(f"Could not detect filesystem devices: {e}")
             return False
+        logger.debug(f"Source dev: {source_dev}, Dest dev: {dest_dev}")
+        if source_dev != dest_dev:
+            return False
+        return same_mount(self.source_path.parent, dest_check)
 
     def _simple_move(self):
         """Same-filesystem move via rename(2): hardlinks stay intact"""
@@ -160,7 +175,31 @@ class FileMover:
             self.report,
             self._print_action,
             ledger=self.ledger,
+            copy=self._copy_across_mounts,
         ).run()
+
+    def _copy_across_mounts(self, source, dest):
+        """Part of a merge that crosses a mount point is copied (METHOD-03)"""
+        self.report.method = "mixed"
+        mover = CrossFilesystemMover(
+            source,
+            dest,
+            dry_run=self.dry_run,
+            quiet=self.quiet,
+            verbose=self.verbose,
+            show_progress=False,
+            # links outside the part copied are on this filesystem: some were
+            # renamed by the merge, none is moved again (LINK-03)
+            outside_links="leave",
+            policy=self.policy,
+            report=self.report,
+            verify=self.verify,
+            ledger=self.ledger,
+        )
+        if os.path.isdir(source) and not os.path.islink(source):
+            mover.move_directory()
+        else:
+            mover.move_file()
 
     def _cross_filesystem_move(self):
         cross_mover = CrossFilesystemMover(

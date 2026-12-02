@@ -4,11 +4,14 @@ the -v transcript, backups, EXDEV handling."""
 from __future__ import annotations
 
 import errno
+import json
 import logging
 import os
 import re
+from pathlib import Path
 
 import pytest
+from cli_runner import run_cli
 
 from smartmove.core import merge as merge_module
 from smartmove.core.ledger import RunLedger
@@ -168,35 +171,41 @@ def test_a_symlink_to_a_directory_is_never_merged_into(tmp_path):
 
 
 @pytest.mark.spec("METHOD-03")
-@pytest.mark.parametrize(
-    "error, reason",
-    [
-        (
-            OSError(errno.EXDEV, "Invalid cross-device link"),
-            "Move failed (crosses a mount point), source kept: "
-            "[Errno 18] Invalid cross-device link",
-        ),
-        (
-            OSError(errno.EIO, "I/O error"),
-            "Move failed, source kept: [Errno 5] I/O error",
-        ),
-    ],
-)
-def test_a_failed_rename_inside_a_merge_is_reported(trees, monkeypatch, error, reason):
+def test_a_failed_rename_inside_a_merge_is_reported(trees, monkeypatch):
     src, dst = trees
     (dst / "sub").mkdir()
 
     def fail(source, dest):
-        raise error
+        raise OSError(errno.EIO, "I/O error")
 
     monkeypatch.setattr(merge_module, "rename_no_clobber", fail)
     mover = _move(src, dst)
 
+    reason = "Move failed, source kept: [Errno 5] I/O error"
     assert sorted(mover.report.failed) == [
         (src / "a", reason),
         (src / "sub" / "b", reason),
     ]
     assert (src / "a").exists()
+
+
+@pytest.mark.spec("METHOD-03")
+def test_a_cross_device_rename_inside_a_merge_copies_that_entry(trees, monkeypatch):
+    """A mount the mount table did not show: rename refuses, the entry is copied"""
+    src, dst = trees
+    (dst / "sub").mkdir()
+
+    def refuse(source, dest):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(merge_module, "rename_no_clobber", refuse)
+    mover = _move(src, dst)
+
+    assert mover.report.failed == []
+    assert (mover.report.entries_moved, mover.report.method) == (2, "mixed")
+    assert (dst / "a").read_text() == "new a"
+    assert (dst / "sub" / "b").read_text() == "new b"
+    assert not (src / "a").exists()
 
 
 @pytest.mark.spec("METHOD-03")
@@ -343,3 +352,76 @@ def test_a_dry_run_without_a_given_ledger_still_plans(trees):
     mover.move()
     assert not mover.ledger.lexists(src / "a")  # planned as moved
     assert (src / "a").exists()
+
+
+@pytest.mark.spec("DRY-02", "LINK-06")
+def test_a_dry_run_sees_inside_a_tree_renamed_by_an_earlier_source(tmp_path):
+    """The innermost renamed tree stands for what lies under it"""
+    for n in range(3):
+        (tmp_path / f"p{n}" / "tree").mkdir(parents=True)
+    (tmp_path / "p1" / "tree" / "a").mkdir()
+    (tmp_path / "p1" / "tree" / "a" / "a").write_text("file")
+    (tmp_path / "p2" / "tree" / "a" / "a").mkdir(parents=True)
+    (tmp_path / "d").mkdir()
+    sources = [tmp_path / f"p{n}" / "tree" for n in range(3)]
+
+    reports = []
+    for dry in (("--dry-run",), ()):
+        result = run_cli(*dry, "--json", "--no-progress", *sources, f"{tmp_path}/d/")
+        document = json.loads(result.stdout)
+        reports.append(
+            (result.returncode, document["entries_moved"], document["skipped"])
+        )
+
+    assert reports[0] == reports[1]
+    assert reports[1][0] == 2 and len(reports[1][2]) == 1
+
+
+@pytest.mark.spec("CONFL-01", "EXIT-02")
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)])
+def test_a_file_named_as_a_directory_is_a_conflict(tmp_path, dry):
+    (tmp_path / "src").write_text("data")
+    (tmp_path / "afile").write_text("other")
+
+    result = run_cli(
+        *dry, "--json", "--no-progress", tmp_path / "src", f"{tmp_path}/afile/"
+    )
+
+    assert result.returncode == 2, result.stderr
+    assert json.loads(result.stdout)["skipped"] == [
+        {
+            "path": str(tmp_path / "afile"),
+            "reason": "Destination parent is not a directory",
+        }
+    ]
+    assert (tmp_path / "src").read_text() == "data"
+
+
+@pytest.mark.spec("ENTRY-04", "EXIT-03")
+def test_a_destination_that_cannot_be_examined_fails_alone_in_a_merge(
+    tmp_path, monkeypatch
+):
+    _tree(tmp_path / "s", {"long": "1", "ok": "2"})
+    (tmp_path / "d" / "s").mkdir(parents=True)
+    real_lstat = RunLedger.lstat
+
+    def lstat(self, path):
+        if Path(path).name == "long":
+            raise OSError(errno.ENAMETOOLONG, "File name too long", str(path))
+        return real_lstat(self, path)
+
+    monkeypatch.setattr(RunLedger, "lstat", lstat)
+
+    result = run_cli("--json", "--no-progress", tmp_path / "s", f"{tmp_path}/d/")
+
+    assert result.returncode == 1, result.stderr
+    document = json.loads(result.stdout)
+    assert document["entries_moved"] == 1
+    assert document["failed"] == [
+        {
+            "path": str(tmp_path / "s" / "long"),
+            "reason": f"Cannot check the destination {tmp_path / 'd' / 's' / 'long'}: "
+            f"[Errno 36] File name too long: '{tmp_path / 'd' / 's' / 'long'}'",
+        }
+    ]
+    assert (tmp_path / "s" / "long").read_text() == "1"

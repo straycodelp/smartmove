@@ -58,6 +58,7 @@ may change behaviour.
   outside DEST.
 - `.` or `..` as a source moved its content into DEST itself or above it.
 - Without root, a setuid file of another user became setuid to whoever moved it.
+- A source holding a mount of the destination was copied into itself without end.
 
 ## [0.3.0] - 2026-06-07
 

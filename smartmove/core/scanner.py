@@ -17,6 +17,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from smartmove.core import mounts
+
 logger = logging.getLogger(__name__)
 
 # Filesystems without hardlinks: no scan needed
@@ -103,6 +105,9 @@ def scan_source(source: Path) -> SourceScan:
 def find_mount_point(path: os.PathLike | str) -> Path:
     """Mount point of the filesystem holding path, or that would hold it"""
     current = os.path.realpath(path)
+    mount = mounts.containing(current, mounts.table())
+    if mount is not None:  # also a bind mount of a directory (CONFL-10)
+        return Path(mount.point)
     while not os.path.ismount(current):  # "/" always is one
         current = os.path.dirname(current)
     return Path(current)

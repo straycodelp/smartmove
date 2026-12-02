@@ -20,13 +20,14 @@ import shutil
 import stat
 from pathlib import Path
 
-from smartmove.core import scanner
+from smartmove.core import mounts, scanner
 from smartmove.core.ledger import RunLedger
 from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
 from smartmove.core.transfer import (
     DestinationConflict,
     apply_directory_metadata,
+    check_backup_name,
     check_destination,
     commit,
     copy_regular,
@@ -35,7 +36,9 @@ from smartmove.core.transfer import (
     copy_symlink,
     disk_digest,
     planned_backup_name,
+    removal_error,
     remove_quietly,
+    signals_deferred,
     source_unchanged,
     sync_filesystem,
     temp_path_in,
@@ -52,6 +55,24 @@ SYNC_BATCH_MAX_ENTRIES = 1000
 SYNC_BATCH_MAX_BYTES = 512 * 1024 * 1024
 
 OUTSIDE_LINKS_MODES = ("leave", "move")
+
+
+CANNOT_READ = "Cannot read directory, its contents were left in place"
+INTO_ITSELF = "Cannot move a directory into itself"
+
+
+PATH_MAX = os.pathconf("/", "PC_PATH_MAX")
+
+
+def _too_long(path) -> bool:
+    """The kernel refuses it (with the terminating NUL, PATH_MAX bytes)"""
+    return len(os.fsencode(path)) >= PATH_MAX
+
+
+def _nearest_existing(path: Path) -> Path:
+    while not os.path.lexists(path) and path != path.parent:
+        path = path.parent
+    return path
 
 
 def normalize_path(path) -> Path:
@@ -122,6 +143,10 @@ class CrossFilesystemMover:
 
         self.source_root = self._find_mount_point(self.source_path)
         self.dest_root = self._find_mount_point(self.dest_path)
+        # The walk never enters these: they hold the destination (OPER-06d)
+        self._dest_ids = set()
+        self._mounts = mounts.table()
+        self._remember_dest(_nearest_existing(self.dest_path))
         self.hardlink_index = None
 
         self._validate_permissions()
@@ -349,7 +374,11 @@ class CrossFilesystemMover:
         if replaceable is None:
             return
         if self.dry_run:
-            self._plan_in_dry_run(pairs, replaceable)
+            try:
+                self._plan_in_dry_run(pairs, replaceable)
+            except DestinationConflict as conflict:  # as the real run would
+                self._skip(conflict)
+                return
             self._print_planned(pairs)
             self.report.record_moved(len(pairs), self._data_size(st), len(pairs) > 1)
             self._record_outside_links(pairs)
@@ -390,8 +419,9 @@ class CrossFilesystemMover:
             by_device = {None: [pairs[0][1]]}  # common case: no stat needed
         else:
             by_device = {}
-            for _, dest in pairs:
-                by_device.setdefault(os.stat(dest.parent).st_dev, []).append(dest)
+            for _, dest in pairs:  # a link cannot join two mounts either
+                key = (os.stat(dest.parent).st_dev, self._mount_of(dest.parent))
+                by_device.setdefault(key, []).append(dest)
         if len(by_device) > 1:
             logger.warning(
                 f"Hardlinks of {source} span {len(by_device)} destination "
@@ -425,6 +455,9 @@ class CrossFilesystemMover:
     def _plan_in_dry_run(self, pairs, replaceable):
         """Record what a real run would create, so later checks see it (DRY-02)"""
         taken = _TakenNames(self.ledger, pairs)
+        for _, dest in pairs:  # before anything is recorded
+            if dest in replaceable and self.policy.backup_suffix:
+                check_backup_name(dest, self.policy.backup_suffix)
         for source, dest in pairs:
             self._plan_parents(source, dest)
             if dest in replaceable and self.policy.backup_suffix:
@@ -484,7 +517,7 @@ class CrossFilesystemMover:
                     pairs, committed, "the source changed after it was copied"
                 )
             else:
-                removed = self._remove_sources(pairs)
+                removed = self._remove_sources(pairs, committed)
                 self.report.record_moved(removed, self._data_size(st), len(pairs) > 1)
                 if removed:
                     self._record_outside_links(pairs)
@@ -493,9 +526,17 @@ class CrossFilesystemMover:
         if pairs[0][0] in self._outside_groups:
             self.report.outside_links.append(pairs[0][0])
 
+    def _discard_pending(self):
+        """The run stops: committed copies not yet flushed are taken back"""
+        batch, self._pending, self._pending_bytes = self._pending, [], 0
+        for pairs, _st, committed, _digest in batch:
+            self._abandon(pairs, committed, "the run stopped before it was flushed")
+
     def _abandon(self, pairs, committed, why):
         """Keep the sources of a committed group and undo its destinations"""
         undone = self._rollback(committed)
+        if undone:  # the backups are the destinations again
+            self.report.backups_created -= sum(1 for c in committed if c.backup)
         state = (
             "destination rolled back"
             if undone
@@ -552,6 +593,24 @@ class CrossFilesystemMover:
                 )
                 return None
             seen.add(dest)
+        for _, dest in pairs:
+            if any(parent in seen for parent in dest.parents):  # file and dir
+                self._skip(
+                    DestinationConflict(
+                        dest, "A link would be placed inside another link of its group"
+                    )
+                )
+                return None
+        for source, _ in pairs:
+            why = self._removal_error(source)
+            if why is not None:
+                self._fail(source, f"Source cannot be removed ({why}), left in place")
+                return None
+        for _, dest in pairs:
+            # the copy is written under a temporary name first, often longer
+            if _too_long(dest) or _too_long(temp_path_in(dest.parent)):
+                self._fail(pairs[0][0], f"Cannot place {dest}: path too long")
+                return None
         conflicts, existing = [], []
         for _, dest in pairs:
             try:
@@ -565,6 +624,9 @@ class CrossFilesystemMover:
                 continue
             except FileNotFoundError:
                 continue
+            except OSError as e:  # e.g. longer than PATH_MAX
+                self._fail(pairs[0][0], f"Cannot check the destination {dest}: {e}")
+                return None
             if dest in self.ledger:
                 reason = self.ledger.conflict_reason(dest)
                 conflicts.append(DestinationConflict(dest, reason))
@@ -575,6 +637,19 @@ class CrossFilesystemMover:
         if conflicts:
             return None
         return self._apply_policy(pairs, st, existing)
+
+    def _removal_error(self, source):
+        try:
+            return removal_error(source, {m.point for m in self._mounts})
+        except OSError as e:
+            return e.strerror
+
+    def _mount_of(self, directory):
+        """Mount id of the directory, or of where it will be created"""
+        mount = mounts.containing(
+            os.path.realpath(_nearest_existing(directory)), self._mounts
+        )
+        return None if mount is None else mount.id
 
     def _root_of(self, dest):
         """From here down to dest no symlink is followed: this move's
@@ -633,19 +708,29 @@ class CrossFilesystemMover:
 
         Returns True if every destination is back to its previous state.
         """
-        results = [undo_commit(entry) for entry in reversed(committed)]
+        with signals_deferred():
+            results = [undo_commit(entry) for entry in reversed(committed)]
         return all(results)
 
-    def _remove_sources(self, pairs):
+    def _remove_sources(self, pairs, committed):
         """Delete sources of a flushed group; returns how many were removed"""
         removed = 0
         for index, (source, dest) in enumerate(pairs):
-            self._print_action(f"✓ {'Linked' if index else 'Created'}: {dest}")
             try:
                 os.unlink(source)
             except OSError as e:
+                if not os.path.lexists(source):  # removed despite the error
+                    self.ledger.moved_sources.add(source)
+                    removed += 1
+                    continue
+                if not removed:  # no source touched: as if never copied
+                    self._abandon(
+                        pairs, committed, f"the source could not be removed ({e})"
+                    )
+                    return 0
                 self._fail(source, f"Copied but source could not be removed: {e}")
                 continue
+            self._print_action(f"✓ {'Linked' if index else 'Created'}: {dest}")
             self.ledger.moved_sources.add(source)
             removed += 1
             self._print_action(f"✓ Removed: {source}")
@@ -679,6 +764,9 @@ class CrossFilesystemMover:
         try:
             self.move_entry(self.source_path, self.dest_path)
             self._flush_pending()
+        except BaseException:
+            self._discard_pending()
+            raise
         finally:
             self._close_sync_fds()
             self._cleanup_temp_files()
@@ -704,6 +792,9 @@ class CrossFilesystemMover:
             self._walk_and_move(progress)
             if not self.dry_run:
                 self._flush_pending()
+        except BaseException:  # an error, a signal, a broken output
+            self._discard_pending()
+            raise
         finally:
             self._close_sync_fds()
             self._cleanup_temp_files()
@@ -723,11 +814,11 @@ class CrossFilesystemMover:
             if not self._prepare_dest_dir(root_path):
                 dirs[:] = []
                 continue
-            real_dirs = [d for d in dirs if not (root_path / d).is_symlink()]
+            real_dirs, dir_links = self._sort_dirs(root_path, dirs)
             # name order, as on the same filesystem: the outcome of name
             # clashes (backups, CONFL-09) must not depend on readdir order
-            entries = sorted(files + [d for d in dirs if d not in real_dirs])
-            dirs[:] = sorted(real_dirs)
+            entries = sorted(files + dir_links)
+            dirs[:] = real_dirs
             dest_dir = self.dest_path / root_path.relative_to(self.source_path)
             for name in entries:
                 source = root_path / name
@@ -741,20 +832,52 @@ class CrossFilesystemMover:
                 self.move_entry(source, dest)
                 progress.update()
 
+    def _sort_dirs(self, root_path, dirs):
+        """(directories to walk, symlinks to directories); a directory that
+        cannot be examined or holds the destination fails alone"""
+        real_dirs, links = [], []
+        for name in sorted(dirs):
+            path = root_path / name
+            try:
+                st = os.lstat(path)
+            except OSError as e:  # e.g. deeper than PATH_MAX
+                self._fail(path, f"{CANNOT_READ}: {e.strerror}")
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                links.append(name)
+            elif (st.st_dev, st.st_ino) in self._dest_ids:
+                self._fail(path, f"{INTO_ITSELF}, left in place")
+            else:
+                real_dirs.append(name)
+        return real_dirs, links
+
+    def _remember_dest(self, path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        self._dest_ids.add((st.st_dev, st.st_ino))
+
     def _walk_error(self, error: OSError):
         """os.walk silently skips unreadable directories unless told otherwise"""
         self._fail(
             Path(error.filename or self.source_path),
-            f"Cannot read directory, its contents were left in place: {error.strerror}",
+            f"{CANNOT_READ}: {error.strerror}",
         )
 
     def _prepare_dest_dir(self, source_dir):
         """Make sure the destination directory exists; False means skip subtree"""
         dest_dir = self.dest_path / source_dir.relative_to(self.source_path)
+        if _too_long(dest_dir):  # a dry run does not create it, so test first
+            return self._fail(
+                source_dir, "Cannot create destination directory: path too long"
+            )
         try:
             dest_st = self.ledger.lstat(dest_dir)
         except FileNotFoundError:
             dest_st = None
+        except OSError as e:  # e.g. deeper than PATH_MAX
+            return self._fail(source_dir, f"Cannot create destination directory: {e}")
 
         if dest_st is not None:
             if stat.S_ISDIR(dest_st.st_mode):

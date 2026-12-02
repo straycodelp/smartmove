@@ -270,7 +270,9 @@ def test_a_rollback_that_fails_is_reported(tree, monkeypatch):
 
 
 @pytest.mark.spec("SAFE-06")
-def test_a_source_that_cannot_be_removed_does_not_stop_the_group(cross_fs, monkeypatch):
+def test_a_group_whose_first_source_cannot_be_removed_is_taken_back(
+    cross_fs, monkeypatch
+):
     src_base, dst_base = cross_fs
     src = src_base / "tree"
     _tree(src, {"a": "A"})
@@ -288,12 +290,41 @@ def test_a_source_that_cannot_be_removed_does_not_stop_the_group(cross_fs, monke
     mover = _mover(src, dst_base / "tree")
     mover.move_directory()
 
-    kept = refused[0]
-    other = src / ("b" if kept.name == "a" else "a")
+    assert [path for path, _ in _failed(mover)] == [src / "a"]
+    assert _failed(mover)[0][1].startswith(
+        "Not moved, the source could not be removed ([Errno 13] Permission denied)"
+    )
+    assert (src / "a").exists() and (src / "b").exists()
+    assert not (dst_base / "tree" / "a").exists()
+    assert mover.report.entries_moved == 0
+
+
+@pytest.mark.spec("SAFE-06")
+def test_a_later_source_that_cannot_be_removed_keeps_the_copy(cross_fs, monkeypatch):
+    """Once one link is gone, the copy is the data: it stays"""
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    _tree(src, {"a": "A"})
+    os.link(src / "a", src / "b")
+    real_unlink = os.unlink
+    removed = []
+
+    def unlink(path, *args, **kwargs):
+        if os.path.dirname(path) == str(src):
+            if removed:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            removed.append(path)
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(fs_module.os, "unlink", unlink)
+    mover = _mover(src, dst_base / "tree")
+    mover.move_directory()
+
+    kept = src / ("b" if removed[0].name == "a" else "a")
     assert _failed(mover) == [
         (kept, "Copied but source could not be removed: [Errno 13] Permission denied")
     ]
-    assert kept.exists() and not other.exists()
+    assert (dst_base / "tree" / "a").read_text() == "A"
     assert mover.report.entries_moved == 1
 
 

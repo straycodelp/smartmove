@@ -133,11 +133,11 @@ class MoveReport:
         groups = self.hardlink_groups
         parts = [
             f"{verb} {self.entries_moved} entries",
-            (
-                f"{human_bytes(self.bytes_copied)} copied"
-                if self.method == "copy"
-                else "renamed in place"
-            ),
+            {
+                "copy": f"{human_bytes(self.bytes_copied)} copied",
+                "mixed": f"{human_bytes(self.bytes_copied)} copied, "
+                "the rest renamed in place",
+            }.get(self.method, "renamed in place"),
             f"{groups} hardlink group{'' if groups == 1 else 's'}",
         ]
         tail = f"; {len(self.skipped)} skipped, {len(self.failed)} failed"

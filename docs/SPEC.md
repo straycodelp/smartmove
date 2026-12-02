@@ -43,7 +43,8 @@ Rules are written in the present tense: "is moved" means "must be moved";
   b) a source does not exist (with several sources: only that source fails,
      the others are moved; see EXIT-03);
   c) a source is given twice, or lies inside another source of the run;
-  d) a directory would move into itself or into one of its subdirectories;
+  d) a directory would move into itself or into one of its subdirectories,
+     also through a mount inside it that shows the destination;
   e) source and destination are the same file (same inode);
   f) with several sources or `-t`, the target is missing (without `-p`) or is
      not a directory;
@@ -81,12 +82,15 @@ Every option the command accepts, with the rules that define it.
 
 ## 2. Move strategy (METHOD)
 
-- **METHOD-01** Source and destination on the same filesystem: the move is done
+- **METHOD-01** Source and destination on the same mount: the move is done
   with `rename` only; no data is copied and inodes are unchanged.
 - **METHOD-02** Different filesystems: entries are copied, verified, made
   durable and only then deleted at the source (section 7).
-- **METHOD-03** If a same-filesystem `rename` is refused as cross-device (e.g.
-  two bind mounts of one filesystem), the move falls back to METHOD-02.
+- **METHOD-03** Two mounts of one filesystem (e.g. bind mounts) count as
+  different filesystems: `rename` cannot cross them. In a same-mount merge, an
+  entry whose destination lies on another mount (a mount point inside DEST) is
+  moved by METHOD-02. Its links outside that entry are outside links (LINK-04),
+  also with `--outside-links=move`.
 
 ## 3. Entry types (ENTRY)
 
@@ -96,8 +100,9 @@ Every option the command accepts, with the rules that define it.
   when running as root; without root they fail and stay at the source.
 - **ENTRY-03** Sockets are renamed on the same filesystem; across filesystems
   they fail and stay at the source (a socket cannot be copied).
-- **ENTRY-04** A directory that cannot be read fails and its content stays at
-  the source; the rest of the tree is moved.
+- **ENTRY-04** A directory that cannot be read, or lies deeper than the
+  system path limit (PATH_MAX), fails and its content stays at the source; the
+  rest of the tree is moved.
 - **ENTRY-05** Emptied source directories are removed, deepest first. A source
   directory that still holds skipped, up-to-date or failed entries stays.
 - **ENTRY-06** Names are arbitrary bytes: spaces, tabs, newlines and non-UTF-8
@@ -136,8 +141,8 @@ Every option the command accepts, with the rules that define it.
   The same entry seen through two paths (e.g. a bind mount) counts once.
 - **LINK-02** Across filesystems, inside links of one group are recreated as
   links of one new file, all or nothing: if any of them cannot be placed, none
-  of the group's entries is moved. Two links that would get the same name are
-  such a case.
+  of the group's entries is moved. Two links that would get the same name, or
+  one that would lie inside another, are such cases.
 - **LINK-03** On the same filesystem every link is renamed on its own and stays
   a link of the same file wherever it ends up (nothing is copied, so the link
   cannot break).
@@ -163,7 +168,8 @@ Every option the command accepts, with the rules that define it.
   already moved.
 - **LINK-07** If the links of a group would land on different destination
   filesystems (a mount point inside the destination), one copy is made per
-  filesystem, links are kept within each, and a warning is shown.
+  filesystem, links are kept within each, and a warning is shown. Two mounts
+  of one filesystem count as two: a link cannot join them (METHOD-03).
 
 ## 6. Conflicts (CONFL)
 
@@ -185,7 +191,8 @@ Every option the command accepts, with the rules that define it.
   (N = 1, 2, ...) is used, so a backup never destroys anything. The name
   is claimed atomically, so a name appearing meanwhile is never overwritten.
   If the replacement or a later step of
-  the same group fails, the backup is put back.
+  the same group fails, the backup is put back. A backup name longer than a
+  name can be (255 bytes) is a conflict.
 - **CONFL-06** `-u`: it is replaced only if the source's modification time is
   later; otherwise the source stays where it is and is reported as up to date
   (not a conflict).
@@ -214,17 +221,27 @@ Every option the command accepts, with the rules that define it.
 - **SAFE-03** Sources are deleted in batches (at most 1000 entries or 512 MiB):
   first the destination filesystem is flushed (`syncfs`); only if the flush
   succeeds are the batch's sources deleted. A failed write is reported by the
-  flush also when another process has already been told about it.
+  flush also when another process has already been told about it. On FUSE
+  filesystems (e.g. ntfs-3g) with Linux before 5.17 the flush does not reach the
+  filesystem process: the data is only handed over to it.
 - **SAFE-04** Right before deletion every source is checked again (inode, size,
   modification and change time). If it changed since it was copied, it is kept
   and its copy is rolled back.
 - **SAFE-05** When anything fails after a copy was committed, the copy is
   removed and a backup is put back; if that is impossible the report says so.
+  The same holds for copies not yet flushed when a run stops early (an error, a
+  signal, a broken output). An interruption waits until this is done. A
+  source that cannot be removed counts as such a failure, unless another link
+  of its group was already removed: then the copy is that link's data and stays.
+  A source known in advance not to be removable (no write permission on its
+  directory, a sticky directory, a mount point) fails before it is copied.
 - **SAFE-06** Nothing is ever lost: after any run, interrupted or not, every
   source entry exists intact at the source, at the destination, or at both. The
   only data removed on purpose is a destination file replaced by `-f`, `-u` or
   a "yes" to `-i` without `-b`.
-- **SAFE-07** No temporary file is left behind, also after an interruption.
+- **SAFE-07** No temporary file is left behind, also after an interruption
+  (EXIT-04). After SIGKILL or a power loss, files named `.smartmove-*.tmp` and
+  created directories with mode 0700 may remain; SAFE-06 still holds.
 - **SAFE-08** Nothing outside the sources, DEST and (only with
   `--outside-links=move`) the destination paths of outside links is created,
   changed or removed.
@@ -250,7 +267,7 @@ Every option the command accepts, with the rules that define it.
   sources that interact (same names, merged directories, shared hardlinks).
   Known limit: on a destination that ignores letter case or cannot hold an
   entry (ENTRY-07), the dry run may report as moved what the real run skips or
-  fails.
+  fails. Paths longer than PATH_MAX fail in both.
 - **DRY-03** With `-i` the questions are shown, not asked, and assumed answered
   "yes".
 
