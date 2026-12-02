@@ -179,3 +179,29 @@ def test_a_bind_mounted_destination_file_is_skipped(tmp_path):
     assert "mount point" in document["skipped"][0]["reason"]
     assert mounted == "old"
     assert (src / "conf").read_text() == "new"
+
+
+@pytest.mark.spec("LINK-07", "DRY-02")
+def test_links_across_mergerfs_branches_get_one_copy_each(topologies, loopfs, tmp_path):
+    """epmfs creates each file on the branch holding its directory: a link
+    between directories on two branches fails with EXDEV"""
+    pool, branches = topologies.mergerfs(tmp_path / "fs", create="epmfs")
+    for branch, name in zip(branches, ("A", "B")):
+        (branch / "media" / name).mkdir(parents=True)
+    src = loopfs.mount(tmp_path / "src") / "tree"
+    for name in ("A", "B"):
+        (src / name).mkdir(parents=True)
+    (src / "A" / "f").write_text("data")
+    os.link(src / "A" / "f", src / "B" / "g")
+    os.link(src / "A" / "f", src / "B" / "h")
+
+    dry = _report("--dry-run", "-T", src, pool / "media")
+    real = _report("-T", src, pool / "media")
+
+    assert dry[:2] == real[:2]
+    assert real[:2] == (0, {**real[1], "status": "ok", "entries_moved": 3})
+    on_b = [branches[1] / "media" / "B" / name for name in ("g", "h")]
+    assert [path.read_text() for path in on_b] == ["data", "data"]
+    assert on_b[0].stat().st_ino == on_b[1].stat().st_ino
+    assert (branches[0] / "media" / "A" / "f").read_text() == "data"
+    assert not (src / "A").exists() and not (src / "B").exists()

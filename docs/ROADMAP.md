@@ -12,6 +12,9 @@ limits loses data.
 - Empty directories can remain at the source after a skipped hardlink group.
 - A closed stdout (`smv ... | head`) ends the run with exit status 120.
 - A signal during startup ends the run without a JSON report.
+- A dry run does not foresee a hardlink group split by EXDEV (mergerfs
+  branches); it could read the branch of each directory from mergerfs's
+  `user.mergerfs.basepath` attribute.
 - On FAT, the backup rename has a short window that has not been ruled out.
 - One run of `test_crash_points` under mutmut lost the destination's older
   files and was never reproduced; the test now prints `smv`'s stderr.
@@ -38,7 +41,7 @@ limits loses data.
 - Power loss: replay every intermediate disk state with `dm-log-writes`.
 - Nightly CI: long Hypothesis runs and full mutation testing.
 - Differential tests against GNU `mv`: exit codes, conflicts, options.
-- Hypothesis properties on btrfs, xfs, ZFS, NTFS, exFAT, NFS, SMB and
-  mergerfs; casefolded directories.
+- Hypothesis properties on ZFS, NTFS, exFAT and SMB; casefolded directories.
+- mergerfs and NFS topologies in CI (today run by hand, as root).
 - Scale: millions of files and hundreds of thousands of links (memory, time).
 - Static analysis: mypy and CodeQL.

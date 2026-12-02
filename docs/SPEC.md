@@ -170,7 +170,9 @@ Every option the command accepts, with the rules that define it.
 - **LINK-07** If the links of a group would land on different destination
   filesystems (a mount point inside the destination), one copy is made per
   filesystem, links are kept within each, and a warning is shown. Two mounts
-  of one filesystem count as two: a link cannot join them (METHOD-03).
+  of one filesystem count as two: a link cannot join them (METHOD-03). A link
+  the destination refuses as cross-device (EXDEV, e.g. between the branches of
+  a mergerfs pool) gets its own copy too, with a warning.
 
 ## 6. Conflicts (CONFL)
 
@@ -270,7 +272,9 @@ Every option the command accepts, with the rules that define it.
   sources that interact (same names, merged directories, shared hardlinks).
   Known limit: on a destination that ignores letter case or cannot hold an
   entry (ENTRY-07), the dry run may report as moved what the real run skips or
-  fails. Paths longer than PATH_MAX fail in both.
+  fails. Paths longer than PATH_MAX fail in both. A group split by EXDEV
+  (LINK-07) is not foreseen: the counters match, the warning is only in the
+  real run.
 - **DRY-03** With `-i` the questions are shown, not asked, and assumed answered
   "yes".
 

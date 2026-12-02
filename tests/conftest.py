@@ -131,3 +131,16 @@ def loopfs():
         yield fs
     finally:
         fs.cleanup()
+
+
+@pytest.fixture
+def topologies(loopfs):
+    """Factory: topologies.make(name, workdir) -> (source root, destination
+    root) on btrfs, xfs, mergerfs or NFS (see fs_topologies)"""
+    from fs_topologies import Topologies
+
+    made = Topologies(loopfs)
+    try:
+        yield made
+    finally:
+        made.cleanup()

@@ -18,6 +18,7 @@ import sys
 import textwrap
 
 import pytest
+from fs_topologies import TOPOLOGIES
 
 DRIVER = textwrap.dedent("""
     import os, shutil, signal, sys
@@ -108,6 +109,18 @@ def test_sigkill_at_every_call_loses_nothing(topology, options, tmp_path, reques
         src_base, dst_base = request.getfixturevalue("cross_fs")
     else:
         src_base, dst_base = tmp_path / "s", tmp_path / "d"
+    _sweep(options, src_base, dst_base, tmp_path)
+
+
+@pytest.mark.spec("SAFE-06", "SAFE-03", "SAFE-05")
+@pytest.mark.parametrize("name", TOPOLOGIES)
+def test_sigkill_on_other_filesystems_loses_nothing(name, topologies, tmp_path):
+    src_base, dst_base = topologies.make(name, tmp_path / "fs")
+    _sweep(("-b",), src_base, dst_base, tmp_path)
+
+
+def _sweep(options, src_base, dst_base, tmp_path):
+    """Kill the run at every call in turn; nothing may be lost"""
     driver = tmp_path / "driver.py"
     driver.write_text(DRIVER)
 

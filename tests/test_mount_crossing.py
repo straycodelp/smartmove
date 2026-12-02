@@ -1,13 +1,16 @@
 """Merges that cross a mount point (METHOD-03), without root: the mount table
 is replaced, so a plain directory counts as a mount point."""
 
+import errno
 import json
 import os
+import re
+from pathlib import Path
 
 import pytest
 from cli_runner import run_cli
 
-from smartmove.core import filesystem, mounts, mover
+from smartmove.core import filesystem, mounts, mover, transfer
 
 
 @pytest.fixture
@@ -274,3 +277,63 @@ def test_every_link_that_lands_on_a_mount_point_is_reported(cross_fs, monkeypatc
         str(dst / "tree" / "g"),
     ]
     assert (src / "tree" / "f").read_text() == "new"
+
+
+@pytest.fixture
+def branch_at(monkeypatch):
+    """branch_at(directory): links and renames into or out of it fail with
+    EXDEV, as across the branches of a mergerfs pool"""
+
+    def make(branch):
+        def guard(real):
+            def checked(source, dest, *args, **kwargs):
+                if (Path(source).parent == branch) != (Path(dest).parent == branch):
+                    raise OSError(errno.EXDEV, os.strerror(errno.EXDEV), str(dest))
+                return real(source, dest, *args, **kwargs)
+
+            return checked
+
+        monkeypatch.setattr(transfer, "_hardlink", guard(transfer._hardlink))
+        monkeypatch.setattr(
+            transfer, "rename_noreplace", guard(transfer.rename_noreplace)
+        )
+
+    return make
+
+
+@pytest.mark.spec("LINK-07", "DRY-02")
+@pytest.mark.parametrize("options", [(), ("-f",), ("-b",)])
+def test_a_link_refused_across_branches_gets_its_own_copy(cross_fs, branch_at, options):
+    src, dst = cross_fs
+    (src / "tree" / "m").mkdir(parents=True)
+    (src / "tree" / "f").write_text("linked")
+    for name in ("m/g", "m/h"):
+        os.link(src / "tree" / "f", src / "tree" / name)
+    (dst / "out" / "m").mkdir(parents=True)
+    if options:
+        (dst / "out" / "m" / "g").write_text("old")
+    branch_at(dst / "out" / "m")
+
+    dry = _report("--dry-run", *options, "-T", src / "tree", dst / "out")
+    result = run_cli(
+        "--json", "--no-progress", *options, "-T", src / "tree", dst / "out"
+    )
+    document = json.loads(result.stdout)
+
+    assert result.returncode == 0, result.stderr
+    assert dry[1]["entries_moved"] == document["entries_moved"] == 3
+    out = dst / "out"
+    assert [(out / n).read_text() for n in ("f", "m/g", "m/h")] == ["linked"] * 3
+    assert (out / "m" / "g").stat().st_ino == (out / "m" / "h").stat().st_ino
+    assert (out / "f").stat().st_ino != (out / "m" / "g").stat().st_ino
+    assert not (src / "tree" / "f").exists()
+    refused = re.findall(
+        r"Cannot link (\S+) to (\S+) \(Invalid cross-device link\): "
+        r"one more copy, links kept where possible\n",
+        result.stderr,
+    )
+    assert len(refused) == 1  # the copy in m/ links the other name there
+    assert sorted(Path(name).parent.name for name in refused[0]) == ["m", "out"]
+    assert not [p for p in out.rglob(".smartmove-*")]
+    if "-b" in options:
+        assert (out / "m" / "g~").read_text() == "old"

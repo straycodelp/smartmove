@@ -360,3 +360,52 @@ def test_bind_mounts_in_the_destination_keep_the_invariants(
             _unbind(point)
         shutil.rmtree(example, ignore_errors=True)
     assert not problems, "\n".join(problems)
+
+
+# --- btrfs, xfs, subvolumes, mergerfs, NFS (root) ------------------------------
+
+TOPOLOGY_NAMES = [
+    "btrfs-to-xfs",
+    "xfs-to-btrfs",
+    "btrfs-subvolumes",
+    "to-mergerfs",
+    "from-mergerfs",
+    "to-nfs",
+    "from-nfs",
+]
+
+
+@pytest.fixture
+def on_topology(request, topologies, tmp_path):
+    """fresh(): a new (source base, destination base) on the topology"""
+    src_root, dst_root = topologies.make(request.param, tmp_path / "fs")
+    counter = itertools.count()
+
+    def fresh():
+        n = next(counter)
+        pair = src_root / f"example-{n}", dst_root / f"example-{n}"
+        for base in pair:
+            base.mkdir()
+        return pair
+
+    return fresh
+
+
+@pytest.mark.spec(*RULES)
+@pytest.mark.parametrize("on_topology", TOPOLOGY_NAMES, indirect=True)
+@SETTINGS
+@given(data=st.data(), opts=st.sampled_from(ALIKE))
+def test_other_filesystems_keep_the_invariants(on_topology, data, opts, monkeypatch):
+    src_tree = data.draw(_tree(Dir(), "src", ("g1", "g2")), label="src_tree")
+    dst_tree = data.draw(destination_trees(src_tree), label="dst_tree")
+    src_base, dst_base = on_topology()
+    build(src_base, src_tree)
+    build(dst_base, dst_tree)
+
+    argv = [str(src_base / "tree"), f"{dst_base}/"]
+    problems = invariant_problems(src_base, dst_base, argv, opts, monkeypatch)
+    try:
+        assert not problems, "\n".join(problems)
+    finally:
+        for base in (src_base, dst_base):
+            shutil.rmtree(base, ignore_errors=True)

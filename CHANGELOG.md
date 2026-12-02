@@ -13,6 +13,8 @@ may change behaviour.
 - `--outside-links {leave,move}`.
 - `--verify`: re-read copies from disk before deleting the sources.
 - `--json` report and an end-of-run summary.
+- Hardlinks that cannot all be linked at the destination (several mounts,
+  branches of a mergerfs pool) get one copy per filesystem, with a warning.
 - Specification of the behaviour: [docs/SPEC.md](docs/SPEC.md).
 
 ### Changed

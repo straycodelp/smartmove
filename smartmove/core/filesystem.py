@@ -14,6 +14,7 @@ Safety rules (never relaxed):
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import shutil
@@ -441,32 +442,53 @@ class CrossFilesystemMover:
         source = pairs[0][0]
         digest = None
         taken = _TakenNames(self.ledger, pairs)
-        by_device = self._by_filesystem(pairs)
-        for dests in by_device.values():
+        queue = list(self._by_filesystem(pairs).values())
+        while queue:
+            dests = queue.pop(0)
             self._watch_writes(dests[0].parent)
             temp = temp_path_in(dests[0].parent)
             self.temp_files.add(temp)
             try:
                 digest = materialise(source, temp, st) or digest
-                for index, dest in enumerate(dests):
-                    last = index == len(dests) - 1  # rename it; link the others
-                    with signals_deferred():  # no commit goes unrecorded
-                        committed.append(
-                            commit(
-                                temp,
-                                dest,
-                                dest in replaceable,
-                                self.policy.backup_suffix,
-                                taken=taken,
-                                move=last,
-                            )
-                        )
+                rest = self._commit_all(temp, dests, replaceable, taken, committed)
+                if rest:
+                    queue.append(rest)
             finally:
                 if remove_quietly(temp):  # else retried by _cleanup_temp_files
                     # pragma: no mutate start (only spares a second unlink at cleanup)
                     self.temp_files.discard(temp)
                     # pragma: no mutate end
         return digest
+
+    def _commit_all(self, temp, dests, replaceable, taken, committed):
+        """Give temp every name in dests: link it, rename it to the last.
+
+        Returns the names still to give when a link is refused with EXDEV
+        (e.g. across the branches of a mergerfs pool): they get their own copy
+        (LINK-07). The first name sits beside temp, so it is never refused.
+        """
+        for index, dest in enumerate(dests):
+            try:
+                with signals_deferred():  # no commit goes unrecorded
+                    committed.append(
+                        commit(
+                            temp,
+                            dest,
+                            dest in replaceable,
+                            self.policy.backup_suffix,
+                            taken=taken,
+                            move=index == len(dests) - 1,  # rename; link the others
+                        )
+                    )
+            except OSError as e:
+                if e.errno != errno.EXDEV or index == 0:
+                    raise
+                logger.warning(
+                    f"Cannot link {dest} to {dests[0]} ({e.strerror}): "
+                    "one more copy, links kept where possible"
+                )
+                return dests[index:]
+        return []
 
     def _plan_in_dry_run(self, pairs, replaceable):
         """Record what a real run would create, so later checks see it (DRY-02)"""
