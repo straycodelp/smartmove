@@ -46,8 +46,8 @@ Rules are written in the present tense: "is moved" means "must be moved";
   d) a directory would move into itself or into one of its subdirectories,
      also through a mount inside it that shows the destination;
   e) source and destination are the same file (same inode);
-  f) with several sources or `-t`, the target is missing (without `-p`) or is
-     not a directory;
+  f) with several sources or `-t`, the target is missing (without `-p`), cannot
+     be looked up, or is not a directory;
   g) the last component of a source is `.` or `..`, or the source is `/`.
 
   d) and e) are checked for every source before the first one moves. `..` in an

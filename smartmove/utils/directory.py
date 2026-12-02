@@ -5,6 +5,8 @@ import os
 from itertools import takewhile
 from pathlib import Path
 
+from smartmove.utils import paths
+
 logger = logging.getLogger(__name__)
 
 
@@ -28,7 +30,7 @@ class DirectoryManager:
         if self.dry_run:
             return
         path = Path(path)
-        missing = list(takewhile(lambda p: not p.exists(), (path, *path.parents)))
+        missing = list(takewhile(lambda p: not paths.exists(p), (path, *path.parents)))
         path.mkdir(parents=True, exist_ok=True)  # pragma: no mutate (race only)
         owner = _sudo_user()
         if owner is None:

@@ -18,7 +18,7 @@ from smartmove.core.ledger import RunLedger
 from smartmove.core.merge import CrossDeviceRename, SameFilesystemMove
 from smartmove.core.policy import ConflictPolicy
 from smartmove.core.report import MoveReport
-from smartmove.utils import DirectoryManager
+from smartmove.utils import DirectoryManager, paths
 from smartmove.utils.output import print_stamped
 
 logger = logging.getLogger(__name__)
@@ -84,8 +84,7 @@ class FileMover:
 
         # OPER-01: into an existing directory, unless -T (OPER-03)
         if not no_target_directory and (
-            str(dest_path).endswith("/")
-            or (self.dest_path.exists() and self.dest_path.is_dir())
+            str(dest_path).endswith("/") or paths.is_dir(self.dest_path)
         ):
             self.dest_path = self.dest_path / self.source_path.name
 
@@ -126,7 +125,7 @@ class FileMover:
         if error:
             raise ValueError(error)
 
-        if not self.dest_path.parent.exists() and not create_parents:
+        if not paths.exists(self.dest_path.parent) and not create_parents:
             raise ValueError(
                 f"Destination parent directory does not exist: {self.dest_path.parent}\n"
                 f"Use -p to create parent directories"
@@ -147,7 +146,7 @@ class FileMover:
             self._print_line(message)
 
     def _source_is_directory(self):
-        return self.source_path.is_dir() and not self.source_path.is_symlink()
+        return paths.is_dir(self.source_path) and not self.source_path.is_symlink()
 
     def _detect_same_filesystem(self):
         """Whether rename(2) can move the source: same mount, not only the same
@@ -230,7 +229,7 @@ class FileMover:
         if self.dry_run:
             self._print_line("DRY RUN - Previewing actions only")  # also without -v
 
-        if self.create_parents and not self.dest_path.parent.exists():
+        if self.create_parents and not paths.exists(self.dest_path.parent):
             self.dir_manager.ensure_directory(self.dest_path.parent)
             if not self.dry_run:
                 action = "✓ Created parent directory"

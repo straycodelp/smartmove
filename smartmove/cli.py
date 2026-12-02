@@ -16,6 +16,7 @@ from smartmove.core.filesystem import normalize_path
 from smartmove.core.ledger import RunLedger
 from smartmove.core.mover import onto_itself_error
 from smartmove.core.report import EXIT_FAILED, MoveReport
+from smartmove.utils import paths
 
 # Logging goes to stderr; stdout carries actions, the summary or the JSON report
 logging.basicConfig(
@@ -281,10 +282,13 @@ def check_operands(sources, dest, into_directory, create_parents):
                     f"'{source}' is inside '{other}', which is also being moved"
                 )
     if into_directory:
-        target = Path(dest)
-        if target.exists() and not target.is_dir():
+        try:
+            found, is_dir = paths.exists(dest), paths.is_dir(dest)
+        except OSError as e:
+            raise OperandError(f"cannot access target '{dest}': {e.strerror}") from e
+        if found and not is_dir:
             raise OperandError(f"target '{dest}' is not a directory")
-        if not target.exists() and not create_parents:
+        if not found and not create_parents:
             raise OperandError(
                 f"target directory '{dest}' does not exist (use -p to create it)"
             )

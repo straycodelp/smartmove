@@ -44,7 +44,7 @@ from smartmove.core.transfer import (
     temp_path_in,
     undo_commit,
 )
-from smartmove.utils import ProgressReporter
+from smartmove.utils import ProgressReporter, paths
 from smartmove.utils.output import print_stamped
 
 logger = logging.getLogger(__name__)
@@ -179,7 +179,7 @@ class CrossFilesystemMover:
             raise PermissionError(f"Cannot read source: {self.source_path}")
 
         dest_check = self.dest_path.parent
-        while not dest_check.exists() and dest_check.parent != dest_check:
+        while not paths.exists(dest_check) and dest_check.parent != dest_check:
             dest_check = dest_check.parent
 
         if not os.access(dest_check, os.W_OK):
@@ -705,7 +705,7 @@ class CrossFilesystemMover:
         the walk has not reached yet. Source and destination parents align in
         both cases because destinations are derived from relative paths.
         """
-        if not dest.parent.is_dir():
+        if not paths.is_dir(dest.parent):
             self._mirror_parents(source.parent, dest.parent)
 
     def _mirror_parents(self, source_dir, dest_dir):
