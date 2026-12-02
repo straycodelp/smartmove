@@ -24,7 +24,7 @@ make test-root    # whole suite as root
 ```
 
 CI runs the lint checks, then the whole suite unprivileged and as root, on Python
-3.10 and 3.12, with btrfs, xfs, vfat and NTFS tools installed.
+3.10 and 3.14, with btrfs, xfs, vfat and NTFS tools installed.
 
 ## Rules
 
