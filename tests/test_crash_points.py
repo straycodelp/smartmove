@@ -136,6 +136,7 @@ def test_sigkill_at_every_call_loses_nothing(topology, options, tmp_path, reques
             lost.append("lnk")
         if lost:
             problems.append(
-                f"killed at call {kill_at} (rc {result.returncode}): {lost}"
+                f"killed at call {kill_at} (rc {result.returncode}): {lost}\n"
+                f"{result.stderr[-2000:]}"
             )
     assert problems == [], "\n".join(problems)

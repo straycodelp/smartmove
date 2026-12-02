@@ -470,7 +470,7 @@ def test_the_question_and_its_answers(tmp_path, answer, echo, replaced):
 def test_a_usage_error_still_prints_one_json_document(argv):
     result = run_cli("--json", *argv)
 
-    document = json.loads(result.stdout)
+    document = _json(result)
     assert result.returncode == 1
     assert document["status"] == "error" and document["exit_code"] == 1
     assert document["error"] and document["error"] in result.stderr

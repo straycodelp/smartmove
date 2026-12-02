@@ -403,7 +403,9 @@ class CrossFilesystemMover:
             self._fail(pairs[0][0], f"Copy failed, source kept: {e}")
             return
         except BaseException:  # a signal: the group in progress is taken back
+            # pragma: no mutate start (None is False)
             self._abandon(pairs, committed, STOPPED, counted=False)
+            # pragma: no mutate end
             raise
         if (
             len(self._pending) >= SYNC_BATCH_MAX_ENTRIES
@@ -543,7 +545,9 @@ class CrossFilesystemMover:
     def _discard_pending(self):
         """The run stops: committed copies not yet flushed are taken back"""
         with signals_deferred():  # a second signal waits for all of it
+            # pragma: no mutate start (the run is over: the size is not read again)
             batch, self._pending, self._pending_bytes = self._pending, [], 0
+            # pragma: no mutate end
             for pairs, _st, committed, _digest in batch:
                 self._abandon(pairs, committed, STOPPED)
 
