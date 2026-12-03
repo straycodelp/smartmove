@@ -22,7 +22,7 @@ import signal
 import stat
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -312,6 +312,8 @@ class Committed:
     replaced: bool = False
     backup: Optional[Path] = None
     reflinked: bool = False  # a clone of the group's copy (LINK-08)
+    # (device, inode) of the entry placed at path: undo removes nothing else
+    identity: Optional[tuple[int, int]] = field(default=None, compare=False)
 
 
 MAX_BACKUP_NUMBER = 10_000
@@ -498,9 +500,11 @@ def commit(
     backup suffix the existing entry is moved aside first and restored if the
     new name cannot be created.
     """
+    st = os.lstat(temp)  # a link or a rename keeps the inode
+    identity = (st.st_dev, st.st_ino)
     try:
         _place(temp, final, move)
-        return Committed(final)
+        return Committed(final, identity=identity)
     except FileExistsError:
         if not force:
             raise DestinationConflict(final, "Destination exists", True)
@@ -513,10 +517,10 @@ def commit(
             if not os.path.lexists(final):
                 os.replace(backup, final)
             raise
-        return Committed(final, replaced=True, backup=backup)
+        return Committed(final, replaced=True, backup=backup, identity=identity)
     if move:
         os.replace(temp, final)
-        return Committed(final, replaced=True)
+        return Committed(final, replaced=True)  # undo refuses it: no identity
     staged = temp_path_in(final.parent)
     _hardlink(temp, staged)
     try:
@@ -550,7 +554,23 @@ def undo_commit(committed: Committed) -> bool:
             "cannot be restored; it is left in place"
         )
         return False
+    if committed.backup is not None and not os.path.lexists(committed.backup):
+        logger.error(  # e.g. undone already: path holds the restored file
+            f"The backup {committed.backup} of {committed.path} is missing; "
+            f"{committed.path} is left in place"
+        )
+        return False
     try:
+        st = os.lstat(committed.path)
+        if (
+            committed.identity is not None
+            and (st.st_dev, st.st_ino) != committed.identity
+        ):
+            logger.error(
+                f"{committed.path} is not the entry this run created; it is left "
+                "in place"
+            )
+            return False
         os.unlink(committed.path)
     except FileNotFoundError:
         pass

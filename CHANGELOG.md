@@ -12,6 +12,11 @@ may change behaviour.
   copies at the destination
   ([#1](https://github.com/straycodelp/smartmove/issues/1)).
 
+### Changed
+
+- Taking back a copy removes only the entry the run created, and only while
+  the backup it replaced still exists; anything else is left in place.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

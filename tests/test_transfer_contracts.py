@@ -420,9 +420,17 @@ def test_undo_that_cannot_remove_the_entry_reports_failure(tmp_path, caplog):
 
 
 @pytest.mark.spec("SAFE-05")
-def test_undo_that_cannot_restore_the_backup_reports_failure(tmp_path, caplog):
+def test_undo_that_cannot_restore_the_backup_reports_failure(
+    tmp_path, caplog, monkeypatch
+):
     final, backup = tmp_path / "final", tmp_path / "final~"
     final.write_text("new")
+    backup.write_text("old")
+
+    def failing_replace(src, dst):
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
     with caplog.at_level(logging.ERROR, logger=LOGGER):
         assert undo_commit(Committed(final, replaced=True, backup=backup)) is False
     assert f"Could not restore backup {backup} -> {final}: " in caplog.text
@@ -430,6 +438,61 @@ def test_undo_that_cannot_restore_the_backup_reports_failure(tmp_path, caplog):
 
 def test_undo_of_an_entry_already_gone_succeeds(tmp_path):
     assert undo_commit(Committed(tmp_path / "gone")) is True
+
+
+@pytest.mark.spec("SAFE-05")
+@pytest.mark.parametrize("move", [True, False])
+def test_commit_records_the_entry_it_creates(tmp_path, move):
+    temp, final = _temp_and_final(tmp_path, final_content=None)
+    committed = commit(temp, final, force=False, move=move)
+    st = os.lstat(final)
+    assert committed.identity == (st.st_dev, st.st_ino)
+
+
+@pytest.mark.spec("SAFE-05", "SAFE-06")
+def test_a_second_undo_keeps_the_restored_file(tmp_path, caplog):
+    temp, final = _temp_and_final(tmp_path)
+    committed = commit(temp, final, force=True, backup_suffix="~", move=True)
+    assert undo_commit(committed) is True
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        assert undo_commit(committed) is False
+
+    assert final.read_text() == "old"
+    assert (
+        f"The backup {tmp_path / 'final~'} of {final} is missing; {final} is "
+        "left in place"
+    ) in caplog.text
+
+
+@pytest.mark.spec("SAFE-05", "SAFE-06")
+@pytest.mark.parametrize("existing", [None, "old"])
+def test_undo_keeps_an_entry_the_run_did_not_create(tmp_path, caplog, existing):
+    """A new entry, or one that replaced a file kept with -b"""
+    temp, final = _temp_and_final(tmp_path, final_content=existing)
+    committed = commit(temp, final, force=True, backup_suffix="~", move=True)
+    other = tmp_path / "other"
+    other.write_text("someone else's")
+    os.replace(other, final)  # e.g. an editor saving the file
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        assert undo_commit(committed) is False
+
+    assert final.read_text() == "someone else's"
+    if existing:
+        assert (tmp_path / "final~").read_text() == "old"
+    assert f"{final} is not the entry this run created; it is left in place" in (
+        caplog.text
+    )
+
+
+@pytest.mark.spec("SAFE-05")
+def test_undo_removes_the_entry_it_created(tmp_path):
+    temp, final = _temp_and_final(tmp_path, final_content=None)
+    committed = commit(temp, final, force=False)
+
+    assert undo_commit(committed) is True
+    assert not final.exists() and temp.read_text() == "new"
 
 
 # --- rename_replacing (same filesystem, CONFL-05) ----------------------------

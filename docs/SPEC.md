@@ -179,7 +179,8 @@ Rules are written in the present tense: "is moved" means "must be moved";
   of one filesystem count as two: a link cannot join them (METHOD-03). A link
   the destination refuses as cross-device (EXDEV, e.g. between the branches of
   a mergerfs pool) gets its own copy too, with a warning.
-- **LINK-08** `--reflink[=WHEN]` (WHEN: `always`, the default, or `auto`):
+- **LINK-08** `--reflink[=WHEN]` (WHEN: `always`, the default, or `auto`;
+  as in `cp`, only after `=`, so the next argument is never WHEN):
   across filesystems, the names of a hardlink group that land on one
   destination filesystem become reflinked copies of one copy: separate files
   that share their data until one of them is changed. This holds for every
@@ -251,6 +252,8 @@ Rules are written in the present tense: "is moved" means "must be moved";
   and its copy is rolled back.
 - **SAFE-05** When anything fails after a copy was committed, the copy is
   removed and a backup is put back; if that is impossible the report says so.
+  Only the entry the run created is removed (same device and inode), and only
+  while its backup still exists: anything else at that name is left in place.
   The same holds for copies not yet flushed when a run stops early (an error, a
   signal, a broken output); an interruption waits until this is done. A
   source that cannot be removed is such a failure, unless another link of its
@@ -373,6 +376,6 @@ Rules are written in the present tense: "is moved" means "must be moved";
 - A closed stdout (`smv ... | head`) ends the run with exit status 120.
 - A signal during startup ends the run without a JSON document.
 - Tested filesystems are listed in the README; ZFS and SMB are not tested.
-- Under investigation: one run of the SIGKILL test inside the mutation-testing
-  tool lost the older destination files it replaces with `-b` (the sources
-  were intact); it has not been reproduced.
+- An entry the run created, deleted and recreated by someone else during the
+  run, can get the same inode number back; SAFE-05 then removes it as the
+  run's own.
