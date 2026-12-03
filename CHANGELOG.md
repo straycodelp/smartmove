@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions: [Semantic Versioning](https://semver.org/); before 1.0 a minor version
 may change behaviour.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-03
 
 ### Added
 
@@ -92,6 +92,6 @@ may change behaviour.
 - Python package with `core` and `utils` modules; imports changed.
 - `-v` disables the progress bar.
 
-[0.4.0]: https://github.com/straycodelp/smartmove/compare/v0.3.0...HEAD
+[0.4.0]: https://github.com/straycodelp/smartmove/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/straycodelp/smartmove/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/straycodelp/smartmove/releases/tag/v0.2.0
