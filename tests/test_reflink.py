@@ -255,9 +255,35 @@ def test_an_unknown_reflink_mode_is_a_usage_error(tmp_path):
     assert "invalid choice: 'never'" in result.stderr
 
 
+@pytest.mark.spec("LINK-08")
+@pytest.mark.parametrize("option", ["--reflink", "--refl"])
+def test_a_bare_reflink_never_takes_the_next_argument(cross_fs, can_clone, option):
+    """As in cp: WHEN only after "=", so SOURCE stays an operand"""
+    src = _group(cross_fs[0])
+
+    result, real = _json(option, src, cross_fs[1] / "out")
+
+    assert result.returncode == 0, result.stderr
+    assert real["reflinked_files"] == 2
+
+
+@pytest.mark.spec("LINK-08", "OPER-01")
+def test_after_a_double_dash_reflink_is_an_operand(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "--reflink").write_text("x")
+
+    result, real = _json("-T", "--", "--reflink", "moved")
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "moved").read_text() == "x"
+    assert real["reflinked_files"] == 0
+
+
 @pytest.mark.spec("LINK-08", "OUT-05")
-def test_help_names_the_reflink_argument():
-    assert "--reflink [WHEN]" in run_cli("--help").stdout
+def test_help_writes_the_value_after_an_equals_sign():
+    lines = run_cli("--help").stdout.splitlines()
+
+    assert any(line.strip().startswith("--reflink[=WHEN]") for line in lines)
 
 
 def _shared_extents(path):

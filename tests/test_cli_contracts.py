@@ -1,5 +1,6 @@
 """smv messages, JSON documents and exit statuses, exactly as printed."""
 
+import argparse
 import json
 import re
 import signal
@@ -91,6 +92,13 @@ def _json(result):
 
 
 # --- --help and --version (OUT-05) ------------------------------------------
+
+
+@pytest.mark.spec("OPER-01")
+def test_the_parser_fills_a_given_namespace():
+    namespace = argparse.Namespace(extra=1)
+    args = cli.build_parser().parse_args(["a", "b"], namespace=namespace)
+    assert args is namespace and (args.extra, args.paths) == (1, ["a", "b"])
 
 
 @pytest.mark.spec("OUT-05")

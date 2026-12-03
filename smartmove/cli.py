@@ -33,8 +33,38 @@ def package_version() -> str:
         return "unknown (not installed)"
 
 
+class SmvHelpFormatter(argparse.HelpFormatter):
+    """An optional value is written after "=": --reflink[=WHEN]"""
+
+    def _format_action_invocation(self, action):
+        invocation = super()._format_action_invocation(action)
+        return invocation.replace(f" [{action.metavar}]", f"[={action.metavar}]")
+
+
 class SmvArgumentParser(argparse.ArgumentParser):
     """Usage errors exit 1 (like mv): exit status 2 means skipped conflicts"""
+
+    def parse_known_args(self, args=None, namespace=None):
+        args = sys.argv[1:] if args is None else list(args)
+        return super().parse_known_args(self._attach_optional_values(args), namespace)
+
+    def _attach_optional_values(self, args):
+        """An option whose value is optional (--reflink) takes it only after
+        "=", as in cp: alone, it gets its default and the next argument stays
+        an operand"""
+        long_options = [s for s in self._option_string_actions if s.startswith("--")]
+        attached = []
+        for index, arg in enumerate(args):
+            if arg == "--":
+                return attached + args[index:]
+            names = [s for s in long_options if s == arg] or [
+                s for s in long_options if s.startswith(arg) and arg.startswith("--")
+            ]
+            action = self._option_string_actions.get(names[0]) if names else None
+            if len(names) == 1 and action.nargs == "?":
+                arg = f"{names[0]}={action.const}"
+            attached.append(arg)
+        return attached
 
     def error(self, message):
         self.print_usage(sys.stderr)
@@ -75,6 +105,7 @@ class _Probe(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = SmvArgumentParser(
         prog="smv",
+        formatter_class=SmvHelpFormatter,
         description="Move files like mv, also across filesystems, keeping hardlinks",
         epilog=(
             "Example: smv /mnt/ssd/movie /mnt/hdd/ --dry-run. Exit status: 0 all "
