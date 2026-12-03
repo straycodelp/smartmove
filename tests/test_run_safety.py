@@ -12,8 +12,7 @@ import stat
 import pytest
 from cli_runner import run_cli
 
-from smartmove.core import FileMover
-from smartmove.core import filesystem as fs_module
+from smartmove.core import FileMover, batches
 
 
 def all_contents(*roots):
@@ -68,14 +67,14 @@ class TestSourceChangedBeforeDeletion:
         src = src_base / "tree"
         src.mkdir()
         (src / "log.txt").write_text("v1")
-        real_sync = fs_module.sync_filesystem
+        real_sync = batches.sync_filesystem
 
         def writer_appends_before_flush(directory, fd):
             with open(src / "log.txt", "a") as f:
                 f.write(" + v2 written after the copy")
             return real_sync(directory, fd)
 
-        monkeypatch.setattr(fs_module, "sync_filesystem", writer_appends_before_flush)
+        monkeypatch.setattr(batches, "sync_filesystem", writer_appends_before_flush)
 
         ok = FileMover(src, dst_base / "tree", show_progress=False).move()
 
@@ -89,14 +88,14 @@ class TestSourceChangedBeforeDeletion:
         src = src_base / "tree"
         src.mkdir()
         (src / "doc.txt").write_text("old version")
-        real_sync = fs_module.sync_filesystem
+        real_sync = batches.sync_filesystem
 
         def editor_saves_atomically(directory, fd):
             (src / ".doc.tmp").write_text("new version")
             os.replace(src / ".doc.tmp", src / "doc.txt")
             return real_sync(directory, fd)
 
-        monkeypatch.setattr(fs_module, "sync_filesystem", editor_saves_atomically)
+        monkeypatch.setattr(batches, "sync_filesystem", editor_saves_atomically)
 
         FileMover(src, dst_base / "tree", show_progress=False).move()
 
@@ -227,7 +226,7 @@ class TestRollbackAfterFlushProblems:
         (src / "ro").mkdir(parents=True)
         (src / "ro" / "f.bin").write_bytes(b"data" * 1000)
         os.chmod(src / "ro", 0o555)
-        real_sync = fs_module.sync_filesystem
+        real_sync = batches.sync_filesystem
 
         def corrupt_then_sync(directory, fd):
             target = dst_base / "tree" / "ro" / "f.bin"
@@ -236,7 +235,7 @@ class TestRollbackAfterFlushProblems:
                     f.write(b"X")
             return real_sync(directory, fd)
 
-        monkeypatch.setattr(fs_module, "sync_filesystem", corrupt_then_sync)
+        monkeypatch.setattr(batches, "sync_filesystem", corrupt_then_sync)
         try:
             ok = FileMover(
                 src, dst_base / "tree", show_progress=False, verify=True
@@ -262,7 +261,7 @@ class TestRollbackAfterFlushProblems:
         def failing_sync(directory, fd):
             raise OSError(5, "Injected syncfs failure")
 
-        monkeypatch.setattr(fs_module, "sync_filesystem", failing_sync)
+        monkeypatch.setattr(batches, "sync_filesystem", failing_sync)
 
         ok = FileMover(src, dst_base, show_progress=False, backup=True).move()
 

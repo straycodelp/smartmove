@@ -9,7 +9,7 @@ import pytest
 from cli_runner import run_cli
 
 from smartmove import cli
-from smartmove.core import filesystem, mounts
+from smartmove.core import batches, filesystem, group_commit, mounts
 
 STOPPED = "Not moved, the run stopped before it was flushed; source kept, "
 
@@ -34,7 +34,7 @@ def test_a_group_stopped_while_committed_counts_no_backup(cross_fs, monkeypatch)
     (dst / "tree").mkdir()
     for name in "ab":
         (dst / "tree" / name).write_text("old")
-    real_commit, calls = filesystem.commit, []
+    real_commit, calls = group_commit.commit, []
 
     def commit(*args, **kwargs):
         calls.append(real_commit(*args, **kwargs))
@@ -42,7 +42,7 @@ def test_a_group_stopped_while_committed_counts_no_backup(cross_fs, monkeypatch)
             os.kill(os.getpid(), signal.SIGINT)  # right after the first backup
         return calls[-1]
 
-    monkeypatch.setattr(filesystem, "commit", commit)
+    monkeypatch.setattr(group_commit, "commit", commit)
 
     result, document = _run("-b", src / "tree", dst)
 
@@ -90,8 +90,8 @@ def test_a_backup_that_could_not_be_put_back_stays_counted(cross_fs, monkeypatch
     src, dst = cross_fs
     (src / "f").write_text("new")
     (dst / "f").write_text("old")
-    monkeypatch.setattr(filesystem, "source_unchanged", lambda source, st: False)
-    monkeypatch.setattr(filesystem, "undo_commit", lambda entry: False)
+    monkeypatch.setattr(batches, "source_unchanged", lambda source, st: False)
+    monkeypatch.setattr(batches, "undo_commit", lambda entry: False)
 
     result, document = _run("-b", src / "f", dst / "f")
 
@@ -111,7 +111,7 @@ def test_a_failed_flush_empties_the_batch_it_held(cross_fs, monkeypatch):
     for name, size in (("a", 5), ("b", 5), ("c", 9), ("d", 1)):
         (src / "tree" / name).write_text("x" * size)
     monkeypatch.setattr(filesystem, "SYNC_BATCH_MAX_BYTES", 10)
-    real_sync, flushes = filesystem.sync_filesystem, []
+    real_sync, flushes = batches.sync_filesystem, []
 
     def sync(directory, fd):
         flushes.append(directory)
@@ -119,7 +119,7 @@ def test_a_failed_flush_empties_the_batch_it_held(cross_fs, monkeypatch):
             raise OSError(errno.EIO, "Input/output error")
         return real_sync(directory, fd)
 
-    monkeypatch.setattr(filesystem, "sync_filesystem", sync)
+    monkeypatch.setattr(batches, "sync_filesystem", sync)
 
     result, document = _run(src / "tree", dst)
 

@@ -17,7 +17,7 @@ import pytest
 
 SELF_SIGNAL_DRIVER = textwrap.dedent("""
     import os, signal, sys
-    from smartmove.core import filesystem, merge
+    from smartmove.core import group_commit, merge
 
     SIG = getattr(signal, sys.argv[1])
     AT = int(sys.argv[2])
@@ -31,7 +31,7 @@ SELF_SIGNAL_DRIVER = textwrap.dedent("""
             return real(*args, **kwargs)
         return wrapper
 
-    filesystem.commit = at_step(filesystem.commit)
+    group_commit.commit = at_step(group_commit.commit)
     merge.rename_no_clobber = at_step(merge.rename_no_clobber)
     from smartmove.cli import main
     sys.argv = ["smv", *sys.argv[3:]]

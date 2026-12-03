@@ -60,9 +60,9 @@ DRIVER = textwrap.dedent("""
 
 CROSS_FS_POINTS = [
     "smartmove.core.filesystem.copy_regular",
-    "smartmove.core.filesystem.commit",
+    "smartmove.core.group_commit.commit",
     "smartmove.core.transfer.take_backup",
-    "smartmove.core.filesystem.sync_filesystem",
+    "smartmove.core.batches.sync_filesystem",
     "smartmove.core.filesystem.apply_directory_metadata",
     "os.unlink",
     "os.link",

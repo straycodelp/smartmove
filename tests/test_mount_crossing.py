@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from cli_runner import run_cli
 
-from smartmove.core import filesystem, mounts, mover, transfer
+from smartmove.core import filesystem, group_commit, mounts, mover, transfer
 
 
 @pytest.fixture
@@ -143,13 +143,13 @@ def test_links_that_land_on_two_mounts_get_one_copy_each(
     (dst / "out" / "m").mkdir(parents=True)
     mount_at(dst / "out" / "m")
     calls = []
-    real = filesystem.commit
+    real = group_commit.commit
 
     def commit(temp, dest, *args, **kwargs):
         calls.append((temp.parent, dest))
         return real(temp, dest, *args, **kwargs)
 
-    monkeypatch.setattr(filesystem, "commit", commit)
+    monkeypatch.setattr(group_commit, "commit", commit)
     dry = _report("--dry-run", "-T", src / "tree", dst / "out")
     real_run = _report("-T", src / "tree", dst / "out")
 

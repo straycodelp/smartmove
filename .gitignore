@@ -13,6 +13,8 @@ dist/
 
 # Test / coverage artifacts
 .pytest_cache/
+.hypothesis/
+.ruff_cache/
 .coverage
 htmlcov/
 coverage.xml

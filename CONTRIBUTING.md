@@ -96,7 +96,10 @@ smartmove/
 ├── core/
 │   ├── mover.py        # FileMover: rename (same mount) or copy
 │   ├── merge.py        # same-mount moves and merges
-│   ├── filesystem.py   # cross-filesystem moves: walk, hardlink groups, batches
+│   ├── filesystem.py   # cross-filesystem moves: walk, checks, policy
+│   ├── hardlinks.py    # the links of a file and their destinations
+│   ├── group_commit.py # one copy per filesystem, its links or clones
+│   ├── batches.py      # syncfs, verify, source removal, rollback
 │   ├── scanner.py      # source scan, (dev, inode) hardlink index, find
 │   ├── transfer.py     # copy, verify, no-clobber commit, backup, syncfs
 │   ├── mounts.py       # mount table from /proc/self/mountinfo

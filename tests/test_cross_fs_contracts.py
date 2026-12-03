@@ -15,7 +15,9 @@ from pathlib import Path
 import pytest
 from cli_runner import run_cli
 
+from smartmove.core import batches
 from smartmove.core import filesystem as fs_module
+from smartmove.core import group_commit
 from smartmove.core.filesystem import CrossFilesystemMover
 from smartmove.core.ledger import CREATED_IN_THIS_RUN, RunLedger
 from smartmove.core.policy import ConflictPolicy
@@ -78,13 +80,13 @@ def _flushes(src_base, dst_base, monkeypatch, count, size):
     src = src_base / "batch"
     _tree(src, {f"f{i:02d}": "x" * size for i in range(count)})
     remaining = []
-    real_sync = fs_module.sync_filesystem
+    real_sync = batches.sync_filesystem
 
     def spy(directory, fd):
         remaining.append(sum(1 for _ in src.iterdir()))
         real_sync(directory, fd)
 
-    monkeypatch.setattr(fs_module, "sync_filesystem", spy)
+    monkeypatch.setattr(batches, "sync_filesystem", spy)
     mover = _mover(src, dst_base / "batch")
     assert mover.move_directory()
     assert not src.exists()
@@ -177,7 +179,7 @@ def test_a_failed_flush_keeps_the_sources_and_says_so(tree, monkeypatch):
     def fail(directory, fd):
         raise EIO
 
-    monkeypatch.setattr(fs_module, "sync_filesystem", fail)
+    monkeypatch.setattr(batches, "sync_filesystem", fail)
     mover = _mover(src / "a", dst.parent / "a")
     mover.move_file()
 
@@ -194,14 +196,14 @@ def test_a_failed_flush_keeps_the_sources_and_says_so(tree, monkeypatch):
 @pytest.mark.spec("SAFE-04")
 def test_a_source_changed_after_its_copy_is_kept_and_reported(tree, monkeypatch):
     src, dst = tree
-    real_sync = fs_module.sync_filesystem
+    real_sync = batches.sync_filesystem
 
     def change_then_sync(directory, fd):
         with open(src / "a", "a") as f:
             f.write("more")
         real_sync(directory, fd)
 
-    monkeypatch.setattr(fs_module, "sync_filesystem", change_then_sync)
+    monkeypatch.setattr(batches, "sync_filesystem", change_then_sync)
     mover = _mover(src / "a", dst.parent / "a")
     mover.move_file()
 
@@ -217,7 +219,7 @@ def test_a_source_changed_after_its_copy_is_kept_and_reported(tree, monkeypatch)
 @pytest.mark.spec("VERIFY-01")
 def test_a_copy_that_differs_on_disk_is_reported(tree, monkeypatch):
     src, dst = tree
-    monkeypatch.setattr(fs_module, "disk_digest", lambda path: b"different")
+    monkeypatch.setattr(batches, "disk_digest", lambda path: b"different")
     mover = _mover(src / "a", dst.parent / "a", verify=True)
     mover.move_file()
 
@@ -237,7 +239,7 @@ def test_a_copy_that_cannot_be_read_back_is_not_verified(tree, monkeypatch, capl
     def unreadable(path):
         raise EIO
 
-    monkeypatch.setattr(fs_module, "disk_digest", unreadable)
+    monkeypatch.setattr(batches, "disk_digest", unreadable)
     mover = _mover(src / "a", dst.parent / "a", verify=True)
     with caplog.at_level(logging.ERROR):
         mover.move_file()
@@ -257,8 +259,8 @@ def test_a_rollback_that_fails_is_reported(tree, monkeypatch):
     def fail(directory, fd):
         raise EIO
 
-    monkeypatch.setattr(fs_module, "sync_filesystem", fail)
-    monkeypatch.setattr(fs_module, "undo_commit", lambda committed: False)
+    monkeypatch.setattr(batches, "sync_filesystem", fail)
+    monkeypatch.setattr(batches, "undo_commit", lambda committed: False)
     mover = _mover(src / "a", dst.parent / "a")
     mover.move_file()
 
@@ -418,6 +420,7 @@ def test_an_interruption_while_applying_metadata_finishes_every_directory(
 @pytest.mark.spec("SAFE-07")
 def test_a_temporary_file_that_cannot_be_removed_is_a_failure(tree, monkeypatch):
     src, dst = tree
+    monkeypatch.setattr(group_commit, "remove_quietly", lambda path: False)
     monkeypatch.setattr(fs_module, "remove_quietly", lambda path: False)
     mover = _mover(src / "a", dst.parent / "a")
     mover.move_file()
@@ -623,13 +626,13 @@ def test_created_directories_are_private_until_the_end(cross_fs, monkeypatch):
     for d in (src, src / "one", src / "two"):
         os.chmod(d, 0o755)
     modes = []
-    real_commit = fs_module.commit
+    real_commit = group_commit.commit
 
     def spy(temp, final, *args, **kwargs):
         modes.append(stat.S_IMODE(os.stat(final.parent).st_mode))
         return real_commit(temp, final, *args, **kwargs)
 
-    monkeypatch.setattr(fs_module, "commit", spy)
+    monkeypatch.setattr(group_commit, "commit", spy)
     old_umask = os.umask(0o022)
     try:
         assert _mover(src, dst).move_directory()
@@ -715,7 +718,7 @@ def test_a_name_taken_during_the_commit_rolls_the_group_back(cross_fs, monkeypat
     src, dst = src_base / "tree", dst_base / "tree"
     _tree(src, {"a": "A"})
     os.link(src / "a", src / "b")
-    real_commit = fs_module.commit
+    real_commit = group_commit.commit
     finals = []
 
     def taken_on_second(temp, final, *args, **kwargs):
@@ -724,7 +727,7 @@ def test_a_name_taken_during_the_commit_rolls_the_group_back(cross_fs, monkeypat
             raise fs_module.DestinationConflict(final, "Destination exists", True)
         return real_commit(temp, final, *args, **kwargs)
 
-    monkeypatch.setattr(fs_module, "commit", taken_on_second)
+    monkeypatch.setattr(group_commit, "commit", taken_on_second)
     mover = _mover(src, dst)
     mover.move_directory()
 

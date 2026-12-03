@@ -284,12 +284,12 @@ class TestCrossFilesystemMover(unittest.TestCase):
 
     def test_atomic_operation_partial_failure(self):
         """A commit failing midway removes what was already committed"""
-        from smartmove.core import filesystem as fs_module
+        from smartmove.core import group_commit
 
         test_file, link_file = self._hardlinked_pair()
         mover = self._real_mover(self.source_dir, self.dest_dir)
         self._preset_index(mover, test_file, link_file)
-        real_commit = fs_module.commit
+        real_commit = group_commit.commit
         calls = []
 
         def flaky_commit(temp, final, *args, **kwargs):
@@ -298,7 +298,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
                 raise OSError(errno.EIO, "Injected failure")
             return real_commit(temp, final, *args, **kwargs)
 
-        with patch.object(fs_module, "commit", side_effect=flaky_commit):
+        with patch.object(group_commit, "commit", side_effect=flaky_commit):
             mover.move_entry(test_file, self.dest_dir / "moved.txt")
 
         self.assertTrue(mover.report.failed)
@@ -372,7 +372,7 @@ class TestCrossFilesystemMover(unittest.TestCase):
         with patch.object(mover, "_detect_filesystem_type", return_value="ntfs"):
             with patch("subprocess.run", return_value=mock_result):
                 with self.assertLogs(
-                    "smartmove.core.filesystem", level="WARNING"
+                    "smartmove.core.hardlinks", level="WARNING"
                 ) as log:
                     mover._build_hardlink_index()
         self.assertTrue(any("ntfs" in msg.lower() for msg in log.output))

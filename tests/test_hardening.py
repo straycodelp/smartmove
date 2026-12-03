@@ -12,7 +12,7 @@ import pytest
 from cli_runner import run_cli
 
 from smartmove import cli
-from smartmove.core import filesystem, transfer
+from smartmove.core import batches, filesystem, group_commit, transfer
 
 SPECIAL_BITS = stat.S_ISUID | stat.S_ISGID
 
@@ -164,7 +164,7 @@ def test_an_interruption_waits_until_the_rollback_is_done(monkeypatch):
         undone.append(entry)
         return True
 
-    monkeypatch.setattr(fs_module, "undo_commit", undo)
+    monkeypatch.setattr(batches, "undo_commit", undo)
     mover = object.__new__(fs_module.CrossFilesystemMover)
     with cli.interruptible():
         with pytest.raises(cli.Interrupted):
@@ -262,7 +262,7 @@ def test_a_backup_put_back_is_not_counted(cross_fs, monkeypatch):
     src, dst = cross_fs
     (src / "f").write_text("new")
     (dst / "f").write_text("old")
-    monkeypatch.setattr(filesystem, "source_unchanged", lambda source, st: False)
+    monkeypatch.setattr(batches, "source_unchanged", lambda source, st: False)
 
     result = run_cli("-b", "--json", "--no-progress", src / "f", dst / "f")
 
@@ -294,7 +294,7 @@ def test_a_signal_during_the_flush_takes_back_the_batch(cross_fs, monkeypatch):
     def interrupted(directory, fd):
         raise cli.Interrupted(signal.SIGINT)
 
-    monkeypatch.setattr(filesystem, "sync_filesystem", interrupted)
+    monkeypatch.setattr(batches, "sync_filesystem", interrupted)
 
     result = run_cli("--json", "--no-progress", src / "tree", dst)
 
@@ -332,7 +332,7 @@ def test_a_signal_while_a_group_is_committed_takes_it_back(cross_fs, monkeypatch
     (src / "tree").mkdir()
     (src / "tree" / "a").write_text("linked")
     os.link(src / "tree" / "a", src / "tree" / "b")
-    real_commit, calls = filesystem.commit, []
+    real_commit, calls = group_commit.commit, []
 
     def commit(*args, **kwargs):
         calls.append(real_commit(*args, **kwargs))
@@ -340,7 +340,7 @@ def test_a_signal_while_a_group_is_committed_takes_it_back(cross_fs, monkeypatch
             os.kill(os.getpid(), signal.SIGINT)  # right after the first link
         return calls[-1]
 
-    monkeypatch.setattr(filesystem, "commit", commit)
+    monkeypatch.setattr(group_commit, "commit", commit)
 
     result = run_cli("--json", "--no-progress", src / "tree", dst)
 
@@ -368,7 +368,7 @@ def test_a_second_signal_waits_for_the_whole_rollback(cross_fs, monkeypatch):
         return real_undo(entry)
 
     monkeypatch.setattr(filesystem.CrossFilesystemMover, "move_entry", move_entry)
-    monkeypatch.setattr(filesystem, "undo_commit", undo_commit)
+    monkeypatch.setattr(batches, "undo_commit", undo_commit)
 
     result = run_cli("--no-progress", src / "tree", dst)
 
