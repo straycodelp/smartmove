@@ -54,6 +54,7 @@ Main files:
 | `test_transfer.py`, `test_transfer_contracts.py`, `test_no_clobber_rename.py` | copy, commit, backup, no-clobber rename, `syncfs` | no |
 | `test_conflict_policy.py`, `test_policy_decisions.py` | `-f`, `-b`, `-u`, `-i` | no |
 | `test_outside_links.py`, `test_verify.py` | `--outside-links`, `--verify` | no |
+| `test_reflink.py` | `--reflink`: clones, fallback, failure; real btrfs and xfs | partly |
 | `test_mount_crossing.py`, `test_mount_topology.py` | mount points inside DEST, bind mounts, mergerfs branches | partly |
 | `test_operands.py`, `test_lookup_errors.py`, `test_multiple_sources.py` | operands, unreadable paths, several sources | no |
 | `test_summary.py`, `test_cli.py` | output, `--json` | no |

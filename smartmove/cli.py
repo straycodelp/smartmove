@@ -128,6 +128,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-progress", action="store_true", help="Disable progress display"
     )
     parser.add_argument(
+        "--reflink",
+        nargs="?",
+        const="always",
+        choices=("always", "auto"),
+        metavar="WHEN",
+        help=(
+            "Make the links of a hardlink group reflinked copies at the "
+            "destination: always (default; the group fails where the filesystem "
+            "cannot clone) or auto (hardlinks there)"
+        ),
+    )
+    parser.add_argument(
         "--verify",
         action="store_true",
         help=(
@@ -327,6 +339,7 @@ def run(args, source, dest, no_target_directory=False, ledger=None):
             interactive=args.interactive,
             ask=ask_on_terminal,  # used with -i only
             verify=args.verify,
+            reflink=args.reflink,
             no_target_directory=no_target_directory,
             ledger=ledger,
         )

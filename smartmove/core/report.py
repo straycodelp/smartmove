@@ -36,6 +36,7 @@ class MoveReport:
     hardlink_groups: int = 0
     directories_created: int = 0
     backups_created: int = 0
+    reflinked_files: int = 0  # clones of a group's copy (LINK-08)
     verified_files: int = 0  # destination inodes re-read and hash-checked
     error: str | None = None
     interrupted: int | None = None  # signal number (EXIT-04)
@@ -95,6 +96,7 @@ class MoveReport:
             "hardlink_groups": self.hardlink_groups,
             "directories_created": self.directories_created,
             "backups_created": self.backups_created,
+            "reflinked_files": self.reflinked_files,
             "verified_files": self.verified_files,
             "up_to_date": [str(p) for p in self.up_to_date],
             "outside_links": [str(p) for p in self.outside_links],
@@ -117,6 +119,7 @@ class MoveReport:
             total.hardlink_groups += r.hardlink_groups
             total.directories_created += r.directories_created
             total.backups_created += r.backups_created
+            total.reflinked_files += r.reflinked_files
             total.verified_files += r.verified_files
             total.up_to_date.extend(r.up_to_date)
             total.outside_links.extend(r.outside_links)
@@ -145,4 +148,6 @@ class MoveReport:
             tail += f", {len(self.up_to_date)} already up to date"
         if self.backups_created:
             tail += f", {self.backups_created} backed up"
+        if self.reflinked_files:
+            tail += f", {self.reflinked_files} reflinked"
         return ", ".join(parts) + tail

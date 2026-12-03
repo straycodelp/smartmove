@@ -42,6 +42,7 @@ Rules are written in the present tense: "is moved" means "must be moved";
 | `-S`, `--suffix SUFFIX` | backup suffix (default `~`) | CONFL-05 |
 | `-u`, `--update` | replace only with a newer source | CONFL-06 |
 | `--outside-links {leave,move}` | what to do with outside links (default `leave`) | LINK-04, LINK-05 |
+| `--reflink[=WHEN]` | reflinked copies instead of hardlinks (WHEN: `always`, `auto`) | LINK-08 |
 | `--verify` | re-read copies from disk before deleting sources | VERIFY-01, VERIFY-02 |
 | `--dry-run` | show what would be done, change nothing | DRY-01, DRY-02, DRY-03 |
 | `-v`, `--verbose` | informational messages, one line per action | OUT-02 |
@@ -178,6 +179,17 @@ Rules are written in the present tense: "is moved" means "must be moved";
   of one filesystem count as two: a link cannot join them (METHOD-03). A link
   the destination refuses as cross-device (EXDEV, e.g. between the branches of
   a mergerfs pool) gets its own copy too, with a warning.
+- **LINK-08** `--reflink[=WHEN]` (WHEN: `always`, the default, or `auto`):
+  across filesystems, the names of a hardlink group that land on one
+  destination filesystem become reflinked copies of one copy: separate files
+  that share their data until one of them is changed. This holds for every
+  name of the group: inside links, outside links moved by
+  `--outside-links=move`, and each part of a split group (LINK-07). Each
+  clone gets the metadata of the source (META-01). Where the destination
+  cannot clone (a filesystem without reflinks, such as ext4): with `always`
+  the group fails and stays at the source; with `auto` its names are
+  hardlinked as without the option, with a warning. A same-mount move renames
+  (LINK-03), so the option has no effect there.
 
 ## 6. Conflicts (CONFL)
 
@@ -291,8 +303,8 @@ Rules are written in the present tense: "is moved" means "must be moved";
   `-v`) adds debug messages. `-q` shows errors only and no summary.
   `--no-progress` hides the progress bar; so do `-i` and `--json`.
 - **OUT-03** The summary line reads `Moved N entries, X copied, G hardlink
-  groups; S skipped, F failed`, followed by `, U already up to date` and
-  `, B backed up` when not zero (`Would move` in a dry run; `1 hardlink group`
+  groups; S skipped, F failed`, followed by `, U already up to date`,
+  `, B backed up` and `, R reflinked` when not zero (`Would move` in a dry run; `1 hardlink group`
   in the singular). X is in B, KiB, MiB, GiB or TiB, with one decimal above B.
   A same-mount move reads `renamed in place` instead of `X copied`; a move
   that does both reads `X copied, the rest renamed in place`.
@@ -301,7 +313,8 @@ Rules are written in the present tense: "is moved" means "must be moved";
   `status` (`ok`, `partial`, `failed`, `error`, `interrupted`), `exit_code`,
   `source`, `destination`, `dry_run`, `method` (`copy`, `rename`, `mixed`),
   `entries_moved`, `bytes_copied`, `hardlink_groups`, `directories_created`,
-  `backups_created`, `verified_files`, `up_to_date`, `outside_links`,
+  `backups_created`, `reflinked_files`, `verified_files`, `up_to_date`,
+  `outside_links`,
   `skipped` and `failed` (lists of `{"path", "reason"}`), `error`. With
   several sources the totals use the same keys, `source` is `null`, and
   `moves` lists one document per source; when the operands are refused
@@ -350,7 +363,8 @@ Rules are written in the present tense: "is moved" means "must be moved";
 - The dry run (DRY-02) may report as moved what the real run skips or fails
   on a destination that ignores letter case or cannot hold an entry
   (ENTRY-07). It does not foresee a hardlink group split by EXDEV (LINK-07):
-  the counters match, the warning appears only in the real run.
+  the counters match, the warning appears only in the real run. It assumes
+  that the destination can clone (LINK-08).
 - An interruption inside the backup step (CONFL-05) can leave an extra
   `NAME~` holding the old destination file.
 - Emptied source directories can remain after a skipped hardlink group.

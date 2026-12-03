@@ -17,6 +17,7 @@ ZERO_COUNTS = {
     "hardlink_groups": 0,
     "directories_created": 0,
     "backups_created": 0,
+    "reflinked_files": 0,
     "verified_files": 0,
     "up_to_date": [],
     "outside_links": [],
@@ -39,6 +40,11 @@ HELP = {
     ("--debug",): "Enable debug logging (requires --verbose)",
     ("-q", "--quiet"): "Errors only, no summary",
     ("--no-progress",): "Disable progress display",
+    ("--reflink",): (
+        "Make the links of a hardlink group reflinked copies at the destination: "
+        "always (default; the group fails where the filesystem cannot clone) or "
+        "auto (hardlinks there)"
+    ),
     ("--verify",): (
         "Re-read every copied file from disk and compare its hash with the source "
         "before deleting the source (slower)"

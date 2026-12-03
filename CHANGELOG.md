@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions: [Semantic Versioning](https://semver.org/); before 1.0 a minor version
 may change behaviour.
 
+## [Unreleased]
+
+### Added
+
+- `--reflink[=always|auto]`: the names of a hardlink group become reflinked
+  copies at the destination
+  ([#1](https://github.com/straycodelp/smartmove/issues/1)).
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
@@ -92,6 +100,7 @@ may change behaviour.
 - Python package with `core` and `utils` modules; imports changed.
 - `-v` disables the progress bar.
 
+[Unreleased]: https://github.com/straycodelp/smartmove/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/straycodelp/smartmove/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/straycodelp/smartmove/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/straycodelp/smartmove/releases/tag/v0.2.0

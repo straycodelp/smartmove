@@ -71,6 +71,7 @@ several sources, one failing does not stop the others.
 | `-S`, `--suffix SUFFIX` | backup suffix (default `~`) |
 | `-u`, `--update` | replace only with a newer source |
 | `--outside-links {leave,move}` | hardlinks outside the sources (default `leave`) |
+| `--reflink[=always\|auto]` | hardlink groups become reflinked copies ([below](#hardlinks)) |
 | `--verify` | re-read every copy from disk before deleting its source |
 | `--dry-run` | report what a real run would do, change nothing |
 | `-v`, `--verbose`; `--debug` | more messages (`--debug` needs `-v`) |
@@ -146,6 +147,12 @@ Links that cannot all land on one destination filesystem (a mount point inside
 DEST, two branches of a mergerfs pool) get one copy per filesystem, with a
 warning.
 
+`--reflink`: on a destination that supports reflinks (btrfs, xfs), the names
+of a group become separate files that share their data until one of them is
+changed, instead of hardlinks. Where the destination cannot clone, the group
+stays at the source (`--reflink`, or `--reflink=always`) or is hardlinked
+(`--reflink=auto`).
+
 ## Output
 
 Messages go to stderr; actions, the progress bar and the summary to stdout:
@@ -169,6 +176,7 @@ Moved 4500 entries, 13.7 MiB copied, 500 hardlink groups; 0 skipped, 0 failed
   "hardlink_groups": 3,
   "directories_created": 5,
   "backups_created": 0,
+  "reflinked_files": 0,
   "verified_files": 0,
   "up_to_date": [],
   "outside_links": [],

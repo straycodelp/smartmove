@@ -14,6 +14,7 @@ Safety rules (never relaxed):
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import logging
 import os
@@ -21,11 +22,12 @@ import shutil
 import stat
 from pathlib import Path
 
-from smartmove.core import mounts, scanner
+from smartmove.core import mounts, scanner, transfer
 from smartmove.core.ledger import RunLedger
 from smartmove.core.policy import ConflictPolicy, Decision
 from smartmove.core.report import MoveReport
 from smartmove.core.transfer import (
+    CANNOT_CLONE,
     MOUNT_POINT,
     DestinationConflict,
     apply_directory_metadata,
@@ -119,6 +121,7 @@ class CrossFilesystemMover:
         report=None,
         policy=None,
         verify=False,
+        reflink=None,
         ledger=None,
     ):
         self.source_path = normalize_path(source_path)
@@ -131,6 +134,8 @@ class CrossFilesystemMover:
         self.show_progress = show_progress
         self.policy = policy if policy is not None else ConflictPolicy()
         self.verify = verify
+        self.reflink = reflink  # None, "always" or "auto" (LINK-08)
+        self._said_cannot_clone = False
         self.ledger = ledger if ledger is not None else RunLedger(dry_run=dry_run)
         self.report = report if report is not None else MoveReport()
         self.verbose = verbose
@@ -383,7 +388,9 @@ class CrossFilesystemMover:
             except DestinationConflict as conflict:  # as the real run would
                 self._skip(conflict)
                 return
-            self._by_filesystem(pairs)  # for its warning
+            copies = len(self._by_filesystem(pairs))  # and its warning
+            if self.reflink:
+                self.report.reflinked_files += len(pairs) - copies
             self._print_planned(pairs)
             self.report.record_moved(len(pairs), self._data_size(st), len(pairs) > 1)
             self._record_outside_links(pairs)
@@ -450,7 +457,9 @@ class CrossFilesystemMover:
             self.temp_files.add(temp)
             try:
                 digest = materialise(source, temp, st) or digest
-                rest = self._commit_all(temp, dests, replaceable, taken, committed)
+                rest = self._commit_all(
+                    temp, dests, (replaceable, taken), committed, (source, st)
+                )
                 if rest:
                     queue.append(rest)
             finally:
@@ -460,15 +469,22 @@ class CrossFilesystemMover:
                     # pragma: no mutate end
         return digest
 
-    def _commit_all(self, temp, dests, replaceable, taken, committed):
-        """Give temp every name in dests: link it, rename it to the last.
+    def _commit_all(self, temp, dests, conflicts, committed, origin):
+        """Give temp every name in dests: link it (or, with --reflink, clone
+        it), rename it to the last.
 
+        conflicts: (replaceable names, taken names); origin: (source, stat).
         Returns the names still to give when a link is refused with EXDEV
         (e.g. across the branches of a mergerfs pool): they get their own copy
         (LINK-07). The first name sits beside temp, so it is never refused.
         """
+        replaceable, taken = conflicts
         for index, dest in enumerate(dests):
+            move = index == len(dests) - 1  # rename; link or clone the others
             try:
+                if not move and self.reflink:
+                    if self._commit_clone(temp, dest, conflicts, committed, origin):
+                        continue
                 with signals_deferred():  # no commit goes unrecorded
                     committed.append(
                         commit(
@@ -477,7 +493,7 @@ class CrossFilesystemMover:
                             dest in replaceable,
                             self.policy.backup_suffix,
                             taken=taken,
-                            move=index == len(dests) - 1,  # rename; link the others
+                            move=move,
                         )
                     )
             except OSError as e:
@@ -489,6 +505,47 @@ class CrossFilesystemMover:
                 )
                 return dests[index:]
         return []
+
+    def _commit_clone(self, copy, dest, conflicts, committed, origin) -> bool:
+        """Commit a reflinked copy of copy as dest (LINK-08); False when the
+        filesystem cannot clone and --reflink=auto links instead"""
+        replaceable, taken = conflicts
+        clone = temp_path_in(dest.parent)
+        self.temp_files.add(clone)
+        try:
+            if not self._clone(copy, clone, origin):
+                return False
+            with signals_deferred():  # no commit goes unrecorded
+                entry = commit(
+                    clone,
+                    dest,
+                    dest in replaceable,
+                    self.policy.backup_suffix,
+                    taken=taken,
+                    move=True,  # pragma: no mutate (a link instead: finally unlinks)
+                )
+                committed.append(dataclasses.replace(entry, reflinked=True))
+            return True
+        finally:
+            if remove_quietly(clone):  # else retried by _cleanup_temp_files
+                # pragma: no mutate start (only spares a second unlink at cleanup)
+                self.temp_files.discard(clone)
+                # pragma: no mutate end
+
+    def _clone(self, copy, clone, origin) -> bool:
+        try:
+            transfer.clone_regular(copy, clone, *origin)
+        except OSError as e:
+            if e.errno not in CANNOT_CLONE:
+                raise  # EXDEV included: the caller splits the group
+            reason = f"the destination filesystem cannot reflink ({e.strerror})"
+            if self.reflink == "always":
+                raise OSError(e.errno, reason) from e
+            if not self._said_cannot_clone:
+                self._said_cannot_clone = True
+                logger.warning(f"{copy.parent}: {reason}: hardlinks kept")
+            return False
+        return True
 
     def _plan_in_dry_run(self, pairs, replaceable):
         """Record what a real run would create, so later checks see it (DRY-02)"""
@@ -525,6 +582,7 @@ class CrossFilesystemMover:
 
     def _queue_removal(self, pairs, st, committed, digest):
         self.report.backups_created += sum(1 for c in committed if c.backup)
+        self.report.reflinked_files += sum(1 for c in committed if c.reflinked)
         for entry in committed:
             self.ledger.record(entry.path)
             if entry.backup is not None:
@@ -588,6 +646,7 @@ class CrossFilesystemMover:
         undone = self._rollback(committed)
         if undone and counted:  # the backups are the destinations again
             self.report.backups_created -= sum(1 for c in committed if c.backup)
+            self.report.reflinked_files -= sum(1 for c in committed if c.reflinked)
         state = (
             "destination rolled back"
             if undone

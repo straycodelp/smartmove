@@ -12,9 +12,6 @@ Open decisions and work not yet scheduled. Known limits are listed in
 
 ## Features
 
-- **Reflinks** ([#1](https://github.com/straycodelp/smartmove/issues/1)): on
-  btrfs or xfs, make the links of a group reflinked copies instead of
-  hardlinks, as an option.
 - **Resume**: rerunning an interrupted move continues it.
 - **Dry run on mergerfs**: foresee a hardlink group split by EXDEV by reading
   the branch of each directory from the `user.mergerfs.basepath` attribute.

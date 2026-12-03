@@ -46,6 +46,7 @@ DRIVER = textwrap.dedent("""
     wrap(shutil, "copystat")
     wrap(transfer, "rename_noreplace")
     wrap(transfer, "_libc_syncfs")
+    wrap(transfer, "_ficlone")
     from smartmove.cli import main
 
     sys.argv = ["smv", *sys.argv[2:]]
@@ -117,6 +118,12 @@ def test_sigkill_at_every_call_loses_nothing(topology, options, tmp_path, reques
 def test_sigkill_on_other_filesystems_loses_nothing(name, topologies, tmp_path):
     src_base, dst_base = topologies.make(name, tmp_path / "fs")
     _sweep(("-b",), src_base, dst_base, tmp_path)
+
+
+@pytest.mark.spec("SAFE-06", "LINK-08")
+def test_sigkill_while_cloning_loses_nothing(topologies, tmp_path):
+    src_base, dst_base = topologies.make("xfs-to-btrfs", tmp_path / "fs")
+    _sweep(("-b", "--reflink"), src_base, dst_base, tmp_path)
 
 
 def _sweep(options, src_base, dst_base, tmp_path):

@@ -53,6 +53,7 @@ COUNTERS = (
     "exit_code",
     "entries_moved",
     "backups_created",
+    "reflinked_files",
     "hardlink_groups",
     "directories_created",
     "method",
@@ -404,6 +405,29 @@ def test_other_filesystems_keep_the_invariants(on_topology, data, opts, monkeypa
 
     argv = [str(src_base / "tree"), f"{dst_base}/"]
     problems = invariant_problems(src_base, dst_base, argv, opts, monkeypatch)
+    try:
+        assert not problems, "\n".join(problems)
+    finally:
+        for base in (src_base, dst_base):
+            shutil.rmtree(base, ignore_errors=True)
+
+
+@pytest.mark.spec("LINK-08", "SAFE-06", "DRY-02")
+@pytest.mark.parametrize("on_topology", ["xfs-to-btrfs", "btrfs-to-xfs"], indirect=True)
+@SETTINGS
+@given(data=st.data(), opts=st.sampled_from(ALIKE))
+def test_reflinks_keep_the_invariants(on_topology, data, opts, monkeypatch):
+    """--reflink: groups become clones, so only the link check is left out"""
+    src_tree = data.draw(_tree(Dir(), "src", ("g1", "g2")), label="src_tree")
+    dst_tree = data.draw(destination_trees(src_tree), label="dst_tree")
+    src_base, dst_base = on_topology()
+    build(src_base, src_tree)
+    build(dst_base, dst_tree)
+
+    argv = ["--reflink", str(src_base / "tree"), f"{dst_base}/"]
+    problems = invariant_problems(
+        src_base, dst_base, argv, opts, monkeypatch, links=False
+    )
     try:
         assert not problems, "\n".join(problems)
     finally:

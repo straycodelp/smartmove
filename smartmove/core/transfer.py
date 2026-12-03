@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import errno
+import fcntl
 import hashlib
 import logging
 import os
@@ -245,6 +246,29 @@ def disk_digest(path: Path) -> bytes:
     return digest.digest()
 
 
+FICLONE = 0x40049409  # _IOW(0x94, 9, int), linux/fs.h
+# The filesystem cannot clone at all (ext4, tmpfs, ...); EXDEV is another case
+CANNOT_CLONE = frozenset((errno.EOPNOTSUPP, errno.ENOTTY, errno.EINVAL, errno.ENOSYS))
+
+
+def _ficlone(dst_fd: int, src_fd: int) -> None:
+    fcntl.ioctl(dst_fd, FICLONE, src_fd)
+
+
+def clone_regular(
+    copy: Path, temp: Path, source: Path, source_st: os.stat_result
+) -> None:
+    """temp: a reflinked copy of copy (on the same filesystem), with the
+    metadata of source (LINK-08)"""
+    fd = _create_private(temp)
+    try:
+        with open(copy, "rb") as data:  # pragma: no mutate (only its fd is used)
+            _ficlone(fd, data.fileno())
+    finally:
+        os.close(fd)
+    _copy_metadata(source, temp, source_st)
+
+
 def copy_symlink(source: Path, temp: Path, source_st: os.stat_result) -> None:
     os.symlink(os.readlink(source), temp)
     apply_ownership(temp, source_st)
@@ -287,6 +311,7 @@ class Committed:
     path: Path
     replaced: bool = False
     backup: Optional[Path] = None
+    reflinked: bool = False  # a clone of the group's copy (LINK-08)
 
 
 MAX_BACKUP_NUMBER = 10_000

@@ -76,6 +76,7 @@ class FileMover:
         interactive=False,
         ask=None,
         verify=False,
+        reflink=None,
         no_target_directory=False,
         ledger=None,
     ):
@@ -96,6 +97,7 @@ class FileMover:
         self.show_progress = show_progress
         self.outside_links = outside_links
         self.verify = verify
+        self.reflink = reflink  # LINK-08
         # Shared by all moves of one CLI call: never overwrite what it created
         self.ledger = ledger if ledger is not None else RunLedger(dry_run=dry_run)
         self.policy = ConflictPolicy(
@@ -197,6 +199,7 @@ class FileMover:
             policy=self.policy,
             report=self.report,
             verify=self.verify,
+            reflink=self.reflink,
             ledger=self.ledger,
         )
         if os.path.isdir(source) and not os.path.islink(source):
@@ -216,6 +219,7 @@ class FileMover:
             policy=self.policy,
             report=self.report,
             verify=self.verify,
+            reflink=self.reflink,
             ledger=self.ledger,
         )
         if self._source_is_directory():

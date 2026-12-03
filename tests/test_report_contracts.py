@@ -97,6 +97,7 @@ def test_aggregate_adds_every_counter():
         hardlink_groups=1,
         directories_created=2,
         backups_created=3,
+        reflinked_files=5,
         verified_files=4,
     )
     second = _move(
@@ -106,6 +107,7 @@ def test_aggregate_adds_every_counter():
         hardlink_groups=6,
         directories_created=7,
         backups_created=8,
+        reflinked_files=6,
         verified_files=9,
     )
 
@@ -123,6 +125,7 @@ def test_aggregate_adds_every_counter():
         "hardlink_groups": 7,
         "directories_created": 9,
         "backups_created": 11,
+        "reflinked_files": 11,
         "verified_files": 13,
         "up_to_date": [],
         "outside_links": [],
