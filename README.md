@@ -1,5 +1,7 @@
 # SmartMove
 
+[![PyPI](https://img.shields.io/pypi/v/smartmove)](https://pypi.org/project/smartmove/)
+[![Python](https://img.shields.io/pypi/pyversions/smartmove)](https://pypi.org/project/smartmove/)
 [![CI](https://github.com/straycodelp/smartmove/actions/workflows/ci.yml/badge.svg)](https://github.com/straycodelp/smartmove/actions/workflows/ci.yml)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=smartmove&metric=alert_status)](https://sonarcloud.io/summary/overall?id=smartmove)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=smartmove&metric=coverage)](https://sonarcloud.io/summary/overall?id=smartmove)
