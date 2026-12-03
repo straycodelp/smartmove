@@ -126,6 +126,13 @@ source and sparse files are written out in full.
 Links of one file inside the moved sources stay links of one file. Across
 filesystems a hardlinked file moves with all its inside links or not at all.
 
+A media library whose `downloads/` and `media/` share files: move their common
+parent, so that every link is inside the source and no option is needed.
+
+```bash
+smv /mnt/ssd/data /mnt/hdd/   # -> /mnt/hdd/data/downloads and /mnt/hdd/data/media
+```
+
 Links outside the sources, e.g. `downloads/x` while moving `media/` with
 `media/x` linked to it:
 
@@ -224,6 +231,9 @@ Not yet covered: power loss, ZFS, SMB, millions of files. See the
 
 - Not preserved: change time, birth time, `chattr` flags, extended attributes
   of directories (ACLs included), sparseness.
+- Across filesystems the destination needs free space for the data plus 10%
+  (hardlinked data counted once), or the run stops before it starts: 20 TB
+  need about 22 TB free.
 - Before Linux 5.8, `syncfs` does not report write-back errors.
 - A file created at the destination at the very instant it is claimed can be
   replaced on filesystems without hardlinks (FAT) or without `renameat2`.
