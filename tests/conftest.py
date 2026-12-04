@@ -91,6 +91,8 @@ class LoopFilesystems:
         "ntfs": ["mkfs.ntfs", "-F", "-Q", "-q"],
     }
     MIN_SIZE_MB = {"btrfs": 120, "xfs": 300}
+    # the kernel's FAT charset default may be ascii (WSL): names with é fail
+    MOUNT_OPTIONS = {"vfat": ["-o", "utf8"]}
 
     def mount(self, mount_point: Path, size_mb: int = 32, fstype: str = "ext4") -> Path:
         size_mb = max(size_mb, self.MIN_SIZE_MB.get(fstype, 0))
@@ -107,7 +109,8 @@ class LoopFilesystems:
         subprocess.run([*self.MKFS[fstype], loop], check=True, capture_output=True)
         mount_point.mkdir(parents=True, exist_ok=True)
         mount = ["mount", "-t", "ntfs-3g"] if fstype == "ntfs" else ["mount"]
-        subprocess.run([*mount, loop, str(mount_point)], check=True)
+        options = self.MOUNT_OPTIONS.get(fstype, [])
+        subprocess.run([*mount, *options, loop, str(mount_point)], check=True)
         self._mounted.append(mount_point)
         return mount_point
 
