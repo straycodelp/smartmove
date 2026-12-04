@@ -87,9 +87,9 @@ def _spec_options(text: str) -> set:
 def test_cli_options_and_specification_agree():
     parser = _parser_options()
     documented = _spec_options(SPEC.read_text())
-    assert (
-        not parser - documented
-    ), f"CLI options missing from SPEC.md: {sorted(parser - documented)}"
-    assert (
-        not documented - parser
-    ), f"SPEC.md describes options the CLI lacks: {sorted(documented - parser)}"
+    assert not parser - documented, (
+        f"CLI options missing from SPEC.md: {sorted(parser - documented)}"
+    )
+    assert not documented - parser, (
+        f"SPEC.md describes options the CLI lacks: {sorted(documented - parser)}"
+    )

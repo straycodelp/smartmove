@@ -687,7 +687,6 @@ class TestCrossFilesystemMover(unittest.TestCase):
 
 
 class TestFilesystemDetection(unittest.TestCase):
-
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.temp_dir, ignore_errors=True)
@@ -752,7 +751,6 @@ class TestFilesystemDetection(unittest.TestCase):
 
 
 class TestPerformanceOptimizations(unittest.TestCase):
-
     def test_memory_index_vs_repeated_find(self):
         temp_dir = Path(tempfile.mkdtemp())
         try:

@@ -19,6 +19,11 @@ may change behaviour.
 - Taking back a copy removes only the entry the run created, and only while
   the backup it replaced still exists; anything else is left in place.
 
+### Fixed
+
+- `--help` and `--version` work on systems other than Linux, as documented.
+- Checking the operands takes linear time in the number of sources.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

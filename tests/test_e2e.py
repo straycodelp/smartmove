@@ -127,7 +127,6 @@ class RealFilesystemTestSetup:
 
 @unittest.skipUnless(os.geteuid() == 0, "E2E tests require root")
 class TestLoopFilesystemMoves(unittest.TestCase):
-
     @classmethod
     def setUpClass(cls):
         """Check prerequisites for E2E tests"""
@@ -338,7 +337,6 @@ class TestLoopFilesystemMoves(unittest.TestCase):
 
 
 class TestLargeScalePerformance(unittest.TestCase):
-
     @unittest.skipUnless(
         os.environ.get("RUN_LARGE_SCALE_TESTS") == "1",
         "Large scale tests skipped (set RUN_LARGE_SCALE_TESTS=1 to enable)",

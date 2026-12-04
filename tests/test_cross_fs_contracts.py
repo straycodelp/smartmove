@@ -15,9 +15,8 @@ from pathlib import Path
 import pytest
 from cli_runner import run_cli
 
-from smartmove.core import batches
+from smartmove.core import batches, group_commit
 from smartmove.core import filesystem as fs_module
-from smartmove.core import group_commit
 from smartmove.core.filesystem import CrossFilesystemMover
 from smartmove.core.ledger import CREATED_IN_THIS_RUN, RunLedger
 from smartmove.core.policy import ConflictPolicy

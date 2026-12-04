@@ -59,7 +59,10 @@ CANNOT_READ = "Cannot read directory, its contents were left in place"
 INTO_ITSELF = "Cannot move a directory into itself"
 
 
-PATH_MAX = os.pathconf("/", "PC_PATH_MAX")
+try:
+    PATH_MAX = os.pathconf("/", "PC_PATH_MAX")
+except AttributeError:  # pragma: no mutate (not Linux: no move runs, ENV-01)
+    PATH_MAX = 4096  # pragma: no mutate
 
 
 def _too_long(path) -> bool:
@@ -174,7 +177,7 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
         except OSError as e:
             raise RuntimeError(
                 f"Cannot calculate source size for space validation: {e}"
-            )
+            ) from e
 
     def _validate_space(self):
         """Check available disk space; hardlinked data is counted once"""
@@ -182,7 +185,7 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
         try:
             dest_free = shutil.disk_usage(self.dest_root).free
         except OSError as e:
-            raise RuntimeError(f"Cannot check destination space: {e}")
+            raise RuntimeError(f"Cannot check destination space: {e}") from e
         if source_size * 11 > dest_free * 10:  # SAFE-09: free >= data + 10%
             raise ValueError(
                 f"Insufficient space: need {source_size:,} bytes, "

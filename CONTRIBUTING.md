@@ -3,8 +3,8 @@
 ## Setup
 
 ```bash
-uv sync --extra dev          # environment from uv.lock
-uv run pre-commit install    # black, isort, ruff, ruff-format on commit
+uv sync                      # environment from uv.lock
+uv run pre-commit install    # ruff check and ruff format on commit
 pipx install -e .            # smv on PATH, using the working tree
 ```
 
@@ -16,14 +16,14 @@ different filesystems, and as root loop devices are available. Avoid a global
 
 ```bash
 make fix          # format and autofix
-make lint         # ruff, black, isort
+make lint         # ruff check, ruff format
 make test-quick   # whole suite, unprivileged, stop at the first failure
 make test         # whole suite unprivileged, then as root, with coverage
 make test-root    # whole suite as root
 ```
 
 CI runs the lint checks, then the whole suite unprivileged and as root, on
-Python 3.10 and 3.14, with btrfs, xfs, vfat and NTFS tools installed.
+Python 3.10 and 3.14, with btrfs, xfs, vfat, NTFS, mergerfs and NFS installed.
 
 ## Rules
 
@@ -69,9 +69,8 @@ Fixtures:
 - `topologies` (`tests/fs_topologies.py`): btrfs and xfs, btrfs subvolumes,
   mergerfs and NFS; needs root, and is skipped when the tools are missing.
 
-Skipped tests are not failures: check the skip count. In
-`test_filesystems.py`, `SMARTMOVE_REQUIRE_FILESYSTEMS=1` turns missing mkfs
-tools into failures.
+Skipped tests are not failures: check the skip count.
+`SMARTMOVE_REQUIRE_FILESYSTEMS=1` turns missing filesystem tools into failures.
 
 Large-scale performance tests: `sudo make test-performance`.
 

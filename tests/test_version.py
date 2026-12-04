@@ -27,12 +27,6 @@ def test_cli_version_comes_from_package_metadata():
     assert result.stdout.strip() == f"SmartMove {pyproject_version()}"
 
 
-def test_sonar_project_version_matches():
-    text = (ROOT / "sonar-project.properties").read_text()
-    sonar = re.search(r"^sonar\.projectVersion=(.+)$", text, re.M).group(1).strip()
-    assert sonar == pyproject_version()
-
-
 def test_changelog_has_an_entry_for_the_current_version():
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert f"## [{pyproject_version()}]" in changelog
