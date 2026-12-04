@@ -6,6 +6,11 @@ may change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `smv.pyz` with each GitHub release: the whole program in one file, run
+  with `python3 smv.pyz`.
+
 ### Fixed
 
 - `--help` and `--version` work on systems other than Linux, as documented.

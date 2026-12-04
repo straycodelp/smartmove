@@ -39,6 +39,11 @@ jobs:
         run: ruff check .
       - name: Run ruff format
         run: ruff format --check .
+      - name: Build and check smv.pyz
+        run: |
+          uv build --wheel -o "$RUNNER_TEMP/dist"
+          sh scripts/build-pyz.sh "$RUNNER_TEMP"/dist/*.whl "$RUNNER_TEMP/smv.pyz"
+          sh scripts/check-pyz.sh "$RUNNER_TEMP/smv.pyz"
 
   test:
     runs-on: ubuntu-latest
