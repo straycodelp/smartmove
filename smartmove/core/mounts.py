@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from functools import cached_property
 
 
 @dataclass(frozen=True)
@@ -33,12 +34,28 @@ def _unescape(field: bytes) -> str:
     return os.fsdecode(_ESCAPE.sub(lambda m: bytes([int(m[1], 8)]), field))
 
 
-def table() -> list[Mount]:
+class MountTable(list):
+    """The mounts, and the last components of their mount points"""
+
+    @cached_property
+    def point_names(self) -> frozenset[str]:
+        return frozenset(os.path.basename(mount.point) for mount in self)
+
+
+def point_names(mounts) -> frozenset[str]:
+    """Last components of the mount points: a path whose name is not among
+    them is no mount point"""
+    if isinstance(mounts, MountTable):
+        return mounts.point_names
+    return frozenset(os.path.basename(mount.point) for mount in mounts)
+
+
+def table() -> MountTable:
     try:
         data = _read()
     except OSError:
-        return []
-    found = []
+        return MountTable()
+    found = MountTable()
     for line in data.splitlines():
         fields = line.split(b" ")  # pragma: no mutate (mountinfo escapes blanks)
         found.append(

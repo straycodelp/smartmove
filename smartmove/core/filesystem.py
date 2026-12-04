@@ -65,6 +65,14 @@ except AttributeError:  # pragma: no mutate (not Linux: no move runs, ENV-01)
     PATH_MAX = 4096  # pragma: no mutate
 
 
+def _lstat_or_none(path):
+    """lstat of path, or None if it cannot be read"""
+    try:
+        return os.lstat(path)
+    except OSError:
+        return None
+
+
 def _too_long(path) -> bool:
     """The kernel refuses it (with the terminating NUL, PATH_MAX bytes)"""
     return len(os.fsencode(path)) >= PATH_MAX
@@ -201,14 +209,14 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
     # Moving entries
     # ------------------------------------------------------------------
 
-    def move_entry(self, source, dest) -> None:
+    def move_entry(self, source, dest, st=None) -> None:
         """Move one non-directory entry (file, symlink, fifo, device); the
-        outcome is recorded in the report"""
+        outcome is recorded in the report. st: its lstat, if just taken"""
         source, dest = Path(source), Path(dest)
         if source in self.handled_paths:
             return  # moved with its hardlink group
         try:
-            st = os.lstat(source)
+            st = st or os.lstat(source)
         except OSError as e:
             self._fail(source, f"Cannot read source: {e}")
             return
@@ -224,7 +232,7 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
 
     def _move_hardlink_group(self, source_file, dest_file, st) -> None:
         """Move a regular file together with all its known hardlinks"""
-        links = self.find_hardlinks(source_file)
+        links = self.find_hardlinks(source_file, st)  # pragma: no mutate (equivalent)
         pairs = [(source_file, dest_file)]
         try:
             for link in links[1:]:
@@ -507,11 +515,11 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
                 if (
                     source in self.handled_paths
                     or source in self.ledger.moved_sources  # with another source
-                    or not os.path.lexists(source)
+                    or (st := _lstat_or_none(source)) is None  # gone since the listing
                 ):
                     continue
                 dest = dest_dir / name
-                self.move_entry(source, dest)
+                self.move_entry(source, dest, st)  # pragma: no mutate (equivalent)
                 progress.update()
 
     def _sort_dirs(self, root_path, dirs):

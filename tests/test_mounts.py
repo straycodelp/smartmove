@@ -168,3 +168,30 @@ def test_only_a_visible_mount_point_cannot_be_removed(tmp_path):
 
     assert transfer.removal_error(tmp_path / "a" / "f", bound) == "it is a mount point"
     assert transfer.removal_error(tmp_path / "a" / "f", hidden) is None
+
+
+@pytest.mark.spec("SAFE-05")
+@pytest.mark.parametrize(
+    "path, expected",
+    [
+        ("/", True),
+        ("/data", True),
+        ("/mnt/my photos", True),  # unescaped name
+        ("/data/tmp", True),
+        ("/srv/X", True),
+        ("/srv/y", False),  # a name no mount point has
+        ("/data/x", False),
+        ("/photos", False),  # a mount's root, not its point
+        ("/other/data", False),  # a mount point's name elsewhere
+    ],
+)
+def test_mount_points_are_found_by_name_and_place(table, path, expected):
+    assert transfer.is_mount_point(Path(path), table) is expected
+    assert transfer.is_mount_point(Path(path), list(table)) is expected  # a plain list
+
+
+@pytest.mark.spec("SAFE-05")
+def test_the_names_of_mount_points_are_read_once_per_table(table):
+    names = mounts.point_names(table)
+    assert names == {"", "data", "my photos", "tmp", "x", "X"}
+    assert mounts.point_names(table) is names

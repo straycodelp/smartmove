@@ -221,11 +221,11 @@ def test_a_run_that_stops_halfway_takes_back_unflushed_copies(
     real_move_entry = filesystem.CrossFilesystemMover.move_entry
     calls = []
 
-    def move_entry(self, source, dest):
+    def move_entry(self, source, dest, *args):
         calls.append(source)
         if len(calls) == 3:
             raise stop
-        real_move_entry(self, source, dest)
+        real_move_entry(self, source, dest, *args)
 
     monkeypatch.setattr(filesystem.CrossFilesystemMover, "move_entry", move_entry)
 
@@ -356,10 +356,10 @@ def test_a_second_signal_waits_for_the_whole_rollback(cross_fs, monkeypatch):
     real_move_entry = filesystem.CrossFilesystemMover.move_entry
     real_undo, undone = transfer.undo_commit, []
 
-    def move_entry(self, source, dest):
+    def move_entry(self, source, dest, *args):
         if source.name == "c":
             raise cli.Interrupted(signal.SIGINT)  # a and b are queued
-        real_move_entry(self, source, dest)
+        real_move_entry(self, source, dest, *args)
 
     def undo_commit(entry):
         if not undone:
