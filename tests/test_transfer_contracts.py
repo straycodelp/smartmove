@@ -114,6 +114,14 @@ def test_outside_the_root_parents_are_still_checked(tmp_path):
     assert error.path == tmp_path / "file"
 
 
+@pytest.mark.spec("CONFL-01", "LINK-05")
+def test_outside_the_root_a_symlink_to_a_directory_is_followed(tmp_path):
+    (tmp_path / "root").mkdir()
+    (tmp_path / "real").mkdir()
+    os.symlink(tmp_path / "real", tmp_path / "link")
+    check_destination(tmp_path / "link" / "new", force=True, root=tmp_path / "root")
+
+
 @pytest.mark.spec("OPER-01")
 def test_above_the_root_a_symlink_to_a_directory_is_followed(tmp_path):
     (tmp_path / "real" / "root" / "sub").mkdir(parents=True)

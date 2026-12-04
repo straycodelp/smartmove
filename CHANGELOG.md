@@ -11,6 +11,10 @@ may change behaviour.
 - `smv.pyz` with each GitHub release: the whole program in one file, run
   with `python3 smv.pyz`.
 
+### Changed
+
+- Fewer system calls per moved entry: seven fewer `lstat` for a small file.
+
 ### Fixed
 
 - `--help` and `--version` work on systems other than Linux, as documented.

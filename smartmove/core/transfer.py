@@ -80,7 +80,8 @@ def _check_parents(parent: Path, view, root) -> None:
         _check_nearest_ancestor(parent, view)
         return
     _check_nearest_ancestor(root.parent, view)
-    inner = [p for p in (parent, *parent.parents) if p == root or root in p.parents]
+    below = len(parent.parts) - len(root.parts)  # components from root to parent
+    inner = (parent, *parent.parents)[: below + 1]  # parent up to root
     for component in reversed(inner):
         try:
             st = view.lstat(component)
@@ -373,6 +374,8 @@ def removal_error(path: Path, mount_table) -> str | None:
 def is_mount_point(path: Path, mount_table) -> bool:
     """path itself is a visible mount point (a bind-mounted file, say);
     mount_table as read by mounts.table()"""
+    if path.name not in mounts.point_names(mount_table):
+        return False  # pragma: no mutate (shortcut: no mount point has that name)
     real = os.path.join(os.path.realpath(path.parent), path.name)
     mount = mounts.containing(real, mount_table)
     return mount is not None and mount.point == real  # visible, not covered

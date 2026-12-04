@@ -66,10 +66,10 @@ def test_copies_taken_back_at_a_stop_say_why(cross_fs, monkeypatch):
         (src / "tree" / name).write_text(name)
     real_move_entry = filesystem.CrossFilesystemMover.move_entry
 
-    def move_entry(self, source, dest):
+    def move_entry(self, source, dest, *args):
         if source.name == "c":
             raise cli.Interrupted(signal.SIGTERM)  # a and b are queued
-        real_move_entry(self, source, dest)
+        real_move_entry(self, source, dest, *args)
 
     monkeypatch.setattr(filesystem.CrossFilesystemMover, "move_entry", move_entry)
 

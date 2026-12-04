@@ -51,11 +51,12 @@ class HardlinkLookup:
             )
         return True
 
-    def find_hardlinks(self, file_path):
-        """Return all verified paths sharing file_path's (device, inode)"""
+    def find_hardlinks(self, file_path, st=None):
+        """Return all verified paths sharing file_path's (device, inode);
+        st: its lstat, if just taken"""
         file_path = Path(file_path)
         try:
-            st = os.lstat(file_path)
+            st = st or os.lstat(file_path)
         except OSError as e:
             logger.debug(f"Hardlink detection failed for {file_path}: {e}")
             return [file_path]
