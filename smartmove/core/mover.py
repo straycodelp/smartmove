@@ -11,7 +11,6 @@ from smartmove.core import mounts
 from smartmove.core.filesystem import (
     INTO_ITSELF,
     CrossFilesystemMover,
-    _nearest_existing,
     normalize_path,
 )
 from smartmove.core.ledger import RunLedger
@@ -40,7 +39,7 @@ def onto_itself_error(source, dest):
                 continue  # created by the move
             if os.path.samestat(st, source_st):
                 return f"{INTO_ITSELF}: {source} -> {dest}"
-        if mounts.reachable_from(real_source, _nearest_existing(real_dest)):
+        if mounts.reachable_from(real_source, paths.nearest_existing(real_dest)):
             return f"{INTO_ITSELF} (mounted inside it): {source} -> {dest}"
     if os.path.lexists(real_dest) and os.path.samestat(source_st, os.lstat(real_dest)):
         return f"'{source}' and '{dest}' are the same file"
@@ -159,7 +158,7 @@ class FileMover:
         filesystem (two bind mounts of one filesystem are not, METHOD-03)"""
         try:
             source_dev = os.lstat(self.source_path).st_dev
-            dest_check = _nearest_existing(self.dest_path.parent)
+            dest_check = paths.nearest_existing(self.dest_path.parent)
             dest_dev = dest_check.stat().st_dev
         except OSError as e:
             logger.debug(f"Could not detect filesystem devices: {e}")

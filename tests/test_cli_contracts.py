@@ -2,9 +2,13 @@
 
 import argparse
 import json
+import logging
 import re
 import signal
+import subprocess
 import sys
+import textwrap
+import time
 
 import pytest
 from cli_runner import run_cli
@@ -170,6 +174,61 @@ def test_other_systems_get_one_line_and_exit_1(tmp_path, monkeypatch):
     assert result.stderr == "smv: SmartMove requires Linux\n"
 
 
+NOT_LINUX = textwrap.dedent("""
+    import ctypes, os, sys
+    sys.modules["fcntl"] = None  # no Linux-only module, function or library
+    del os.pathconf
+    def no_libc(*args, **kwargs):
+        raise OSError("no libc")
+    ctypes.CDLL = no_libc
+    from smartmove.cli import main
+    sys.platform = "win32"
+    sys.argv = ["smv", *sys.argv[1:]]
+    main()
+    """)
+
+
+@pytest.mark.spec("ENV-01", "OUT-05")
+@pytest.mark.parametrize(
+    "argv, returncode, stdout, stderr",
+    [
+        (["--version"], 0, "SmartMove ", ""),
+        (["--help"], 0, "usage: smv", ""),
+        (["a", "b"], 1, "", "smv: SmartMove requires Linux\n"),
+    ],
+)
+def test_on_another_system_help_works_and_a_move_is_refused(
+    argv, returncode, stdout, stderr
+):
+    result = subprocess.run(
+        [sys.executable, "-c", NOT_LINUX, *argv], capture_output=True, text=True
+    )
+
+    assert result.returncode == returncode, result.stderr
+    assert result.stdout.startswith(stdout) and result.stderr == stderr
+
+
+def test_importing_the_package_leaves_logging_alone():
+    code = "import logging, smartmove.cli; print(len(logging.getLogger().handlers))"
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout == "0\n"
+
+
+@pytest.mark.spec("OUT-01")
+def test_a_log_line_carries_time_level_and_message(monkeypatch, capsys):
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    cli.configure_logging(cli.build_parser().parse_args(["a", "b"]), None)
+
+    logging.getLogger("smartmove").error("boom")
+
+    line = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} - ERROR - boom\n"
+    assert re.fullmatch(line, capsys.readouterr().err)
+
+
 def _operand_cases(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
     file, missing, d = tmp_path / "file", tmp_path / "missing", tmp_path / "d"
@@ -218,6 +277,29 @@ def test_an_invalid_call_moves_nothing_and_says_why(tmp_path, case):
         "error": message,
     }
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a", "b", "d", "file"]
+
+
+@pytest.mark.spec("OPER-06")
+def test_many_sources_are_checked_in_linear_time(tmp_path):
+    sources = [str(tmp_path / f"s{n}") for n in range(20_000)]
+    started = time.monotonic()
+
+    cli.check_operands(sources, str(tmp_path), True, False)
+
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.spec("OPER-06")
+def test_a_source_inside_another_names_the_nearest(tmp_path):
+    d = tmp_path / "d"
+    sources = [str(d / "sub" / "x"), str(d), str(d / "sub")]
+
+    with pytest.raises(cli.OperandError) as raised:
+        cli.check_operands(sources, str(tmp_path), True, False)
+
+    assert str(raised.value) == (
+        f"'{d / 'sub' / 'x'}' is inside '{d / 'sub'}', which is also being moved"
+    )
 
 
 # --- one move --------------------------------------------------------------

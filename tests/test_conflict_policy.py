@@ -12,8 +12,7 @@ import os
 import pytest
 from cli_runner import run_cli
 
-from smartmove.core import FileMover
-from smartmove.core import filesystem as fs_module
+from smartmove.core import FileMover, group_commit
 
 OLD, NEW = 1_000_000_000, 2_000_000_000  # mtimes (s)
 
@@ -175,7 +174,7 @@ class TestHardlinkGroups:
         (src / "sub").mkdir()
         os.link(src / "h2", src / "sub" / "h1")
         _write(dst / "tree" / "h2", "old", OLD)
-        real_commit = fs_module.commit
+        real_commit = group_commit.commit
         calls = []
 
         def fail_second_commit(*args, **kwargs):
@@ -184,7 +183,7 @@ class TestHardlinkGroups:
                 raise OSError(5, "Injected failure")
             return real_commit(*args, **kwargs)
 
-        monkeypatch.setattr(fs_module, "commit", fail_second_commit)
+        monkeypatch.setattr(group_commit, "commit", fail_second_commit)
 
         assert move(src, dst, backup=True) is False
 

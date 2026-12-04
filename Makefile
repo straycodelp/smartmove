@@ -1,31 +1,28 @@
 .PHONY: format lint fix test test-quick test-root test-performance clean install-dev all
 
 format:
-	uv run black .
-	uv run isort . --profile black
+	uv run ruff format .
 
 lint:
 	uv run ruff check .
-	uv run black --check .
-	uv run isort . --check-only --profile black
+	uv run ruff format --check .
 
 fix:
 	uv run ruff check . --fix
-	uv run black .
-	uv run isort . --profile black
+	uv run ruff format .
 
 # Whole suite unprivileged, then as root (loop-device filesystems), with coverage
 test:
 	rm -f .coverage*
-	uv run pytest tests/ --cov=. --cov-report=xml --cov-report=html --junitxml=test-results.xml
-	sudo .venv/bin/python3 -m pytest tests/ --cov=. --cov-append --cov-report=xml --cov-report=html
+	uv run pytest --cov=. --cov-report=xml --cov-report=html --junitxml=test-results.xml
+	sudo .venv/bin/python3 -m pytest --cov=. --cov-append --cov-report=xml --cov-report=html
 	@echo "Coverage report: htmlcov/index.html"
 
 test-quick:
-	uv run pytest tests/ -q -x
+	uv run pytest -q -x
 
 test-root:
-	sudo .venv/bin/python3 -m pytest tests/ -q
+	sudo .venv/bin/python3 -m pytest -q
 
 test-performance:
 	sudo RUN_LARGE_SCALE_TESTS=1 .venv/bin/python3 -m pytest tests/test_e2e.py::TestLargeScalePerformance -v
@@ -36,7 +33,7 @@ clean:
 	find . -type d -name __pycache__ -exec rm -rf {} +
 
 install-dev:
-	uv sync --extra dev
+	uv sync
 	uv run pre-commit install
 
 all: fix test

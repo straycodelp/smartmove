@@ -30,17 +30,6 @@ classifiers = [
 ]
 requires-python = ">=3.10"
 
-[project.optional-dependencies]
-dev = [
-    "black>=25.0",
-    "hypothesis>=6.100",
-    "isort>=6.0",
-    "pre-commit>=4.0",
-    "pytest>=8.0",
-    "pytest-cov>=4.0",
-    "ruff>=0.13",
-]
-
 [project.urls]
 Homepage = "https://github.com/straycodelp/smartmove"
 Documentation = "https://github.com/straycodelp/smartmove/blob/main/docs/SPEC.md"
@@ -50,15 +39,28 @@ Issues = "https://github.com/straycodelp/smartmove/issues"
 [project.scripts]
 smv = "smartmove.cli:main"
 
+[dependency-groups]
+dev = [
+    "hypothesis>=6.100",
+    "pre-commit>=4.0",
+    "pytest>=8.0",
+    "pytest-cov>=4.0",
+    "ruff>=0.13",
+]
+
 [tool.setuptools]
 packages = ["smartmove", "smartmove.core", "smartmove.utils"]
 
-[tool.black]
-target-version = ["py310", "py311", "py312"]
+[tool.ruff]
+target-version = "py310"
 
-[tool.isort]
-profile = "black"
-skip_gitignore = true
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
 
 [tool.coverage.run]
 omit = ["tests/*", "mutants/*"]

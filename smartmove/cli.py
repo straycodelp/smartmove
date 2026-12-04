@@ -18,10 +18,6 @@ from smartmove.core.mover import onto_itself_error
 from smartmove.core.report import EXIT_FAILED, MoveReport
 from smartmove.utils import paths
 
-# Logging goes to stderr; stdout carries actions, the summary or the JSON report
-logging.basicConfig(
-    level=logging.WARNING, format="%(asctime)s - %(levelname)s - %(message)s"
-)
 logger = logging.getLogger(__name__)
 
 
@@ -248,6 +244,8 @@ def configure_logging(args, parser) -> None:
         level = logging.ERROR
     else:
         level = logging.WARNING
+    # Logging goes to stderr; stdout carries actions, the summary or the JSON report
+    logging.basicConfig(format="%(asctime)s - %(levelname)s - %(message)s")
     logging.getLogger().setLevel(level)
 
 
@@ -322,10 +320,10 @@ def check_operands(sources, dest, into_directory, create_parents):
             raise OperandError(f"'{source}' is given more than once")
         seen[key] = source
     for key, source in seen.items():
-        for other_key, other in seen.items():
-            if other_key in key.parents:
+        for parent in key.parents:  # nearest first
+            if parent in seen:
                 raise OperandError(
-                    f"'{source}' is inside '{other}', which is also being moved"
+                    f"'{source}' is inside '{seen[parent]}', which is also being moved"
                 )
     if into_directory:
         try:

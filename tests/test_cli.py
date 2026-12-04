@@ -21,7 +21,6 @@ from smartmove.core.report import MoveReport
 
 
 class TestSmartMoveCLI(unittest.TestCase):
-
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
         self.source_file = self.temp_dir / "source.txt"

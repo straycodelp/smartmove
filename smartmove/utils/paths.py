@@ -32,10 +32,17 @@ def exists(path) -> bool:
 
 def lexists(path) -> bool:
     """True if path exists (a symlink itself, even a dangling one)"""
-    return _stat(path, follow=False) is not None
+    return _stat(path, follow=False) is not None  # pragma: no mutate (None is false)
 
 
 def is_dir(path) -> bool:
     """True if path is a directory (symlinks followed)"""
     st = _stat(path)
     return st is not None and stat.S_ISDIR(st.st_mode)
+
+
+def nearest_existing(path):
+    """path, or its nearest ancestor that exists"""
+    while not os.path.lexists(path) and path != path.parent:
+        path = path.parent
+    return path

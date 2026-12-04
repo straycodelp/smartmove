@@ -6,6 +6,11 @@ may change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- `--help` and `--version` work on systems other than Linux, as documented.
+- Checking the operands takes linear time in the number of sources.
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

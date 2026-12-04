@@ -1,9 +1,11 @@
 """Source and destination roots on filesystems the plain fixtures do not reach:
 btrfs and xfs, two btrfs subvolumes, a mergerfs pool, an NFS mount. Needs root;
-a topology whose tools are missing is skipped."""
+a topology whose tools are missing is skipped, or fails with
+SMARTMOVE_REQUIRE_FILESYSTEMS=1."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -43,7 +45,10 @@ class Topologies:
         for kind in kinds:
             missing = [tool for tool in TOOLS[kind] if not shutil.which(tool)]
             if missing:
-                pytest.skip(f"{kind}: {', '.join(missing)} not installed")
+                reason = f"{kind}: {', '.join(missing)} not installed"
+                if os.environ.get("SMARTMOVE_REQUIRE_FILESYSTEMS"):
+                    pytest.fail(reason)  # CI: a skip would hide the gap
+                pytest.skip(reason)
 
     def make(self, name: str, workdir: Path) -> tuple[Path, Path]:
         if name in ("btrfs-to-xfs", "xfs-to-btrfs"):

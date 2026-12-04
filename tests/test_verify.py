@@ -10,8 +10,7 @@ import os
 import pytest
 from cli_runner import run_cli
 
-from smartmove.core import FileMover
-from smartmove.core import filesystem as fs_module
+from smartmove.core import FileMover, batches
 
 
 def move(source, dest, **kwargs):
@@ -29,7 +28,7 @@ def _tree(src):
 
 def _corrupt_before_flush(monkeypatch, dest_root, name):
     """Flip one byte of the destination file `name` right before syncfs"""
-    real_sync = fs_module.sync_filesystem
+    real_sync = batches.sync_filesystem
     corrupted = []
 
     def corrupting_sync(directory, fd):
@@ -43,7 +42,7 @@ def _corrupt_before_flush(monkeypatch, dest_root, name):
                 corrupted.append(path)
         return real_sync(directory, fd)
 
-    monkeypatch.setattr(fs_module, "sync_filesystem", corrupting_sync)
+    monkeypatch.setattr(batches, "sync_filesystem", corrupting_sync)
     return corrupted
 
 

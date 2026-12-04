@@ -446,7 +446,6 @@ class TestSmartMoveIntegration(unittest.TestCase):
 
 
 class TestMountPointDetection(unittest.TestCase):
-
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
         self.source_dir = self.temp_dir / "source_fs"
@@ -501,7 +500,6 @@ class TestMountPointDetection(unittest.TestCase):
 
 
 class TestCrossScopeHardlinks(unittest.TestCase):
-
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
         self.source_dir = self.temp_dir / "source_fs"
@@ -544,7 +542,6 @@ class TestCrossScopeHardlinks(unittest.TestCase):
 
 
 class TestLoggingAccuracy(unittest.TestCase):
-
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
         self.source_dir = self.temp_dir / "source"
@@ -626,7 +623,6 @@ class TestLoggingAccuracy(unittest.TestCase):
 
 
 class TestDirectoryDetection(unittest.TestCase):
-
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
         self.source_dir = self.temp_dir / "source"
@@ -663,7 +659,6 @@ class TestDirectoryDetection(unittest.TestCase):
 
 
 class TestEdgeCaseHandling(unittest.TestCase):
-
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
         self.source_dir = self.temp_dir / "source"
@@ -752,7 +747,6 @@ class TestEdgeCaseHandling(unittest.TestCase):
 
 
 class TestSymlinkBehavior(unittest.TestCase):
-
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
         self.source_dir = self.temp_dir / "source"
@@ -833,7 +827,6 @@ class TestSymlinkBehavior(unittest.TestCase):
 
 
 class TestRobustnessScenarios(unittest.TestCase):
-
     def setUp(self):
         self.temp_dir = Path(tempfile.mkdtemp())
         self.source_dir = self.temp_dir / "source"

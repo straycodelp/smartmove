@@ -13,7 +13,6 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import errno
-import fcntl
 import hashlib
 import logging
 import os
@@ -119,7 +118,10 @@ def _lexists(view, path) -> bool:
         return False
 
 
-_LIBC = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+try:
+    _LIBC = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+except (OSError, TypeError):  # pragma: no mutate (not Linux: no move runs, ENV-01)
+    _LIBC = None  # pragma: no mutate
 
 
 def _libc_syncfs(fd: int) -> int:
@@ -252,6 +254,8 @@ CANNOT_CLONE = frozenset((errno.EOPNOTSUPP, errno.ENOTTY, errno.EINVAL, errno.EN
 
 
 def _ficlone(dst_fd: int, src_fd: int) -> None:
+    import fcntl  # Linux only: --help and --version work anywhere (ENV-01)
+
     fcntl.ioctl(dst_fd, FICLONE, src_fd)
 
 
@@ -582,8 +586,7 @@ def undo_commit(committed: Committed) -> bool:
             os.replace(committed.backup, committed.path)
         except OSError as e:
             logger.error(
-                f"Could not restore backup {committed.backup} -> "
-                f"{committed.path}: {e}"
+                f"Could not restore backup {committed.backup} -> {committed.path}: {e}"
             )
             return False
     return True
