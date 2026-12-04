@@ -1,0 +1,50 @@
+name: Bug report
+description: smv did something wrong, or failed where it should not
+labels: [bug]
+body:
+  - type: dropdown
+    id: data
+    attributes:
+      label: Was data lost or changed?
+      description: A file missing from both source and destination, or a copy that differs from its source.
+      options:
+        - "No"
+        - "Yes"
+        - "Not sure"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `smv --version`
+      placeholder: SmartMove 0.5.1
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command, with its options.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The summary or `--json` report, and any error lines. `-v` adds detail.
+      render: text
+  - type: textarea
+    id: system
+    attributes:
+      label: System
+      description: Distribution and kernel (`uname -r`), Python version, and the filesystem of the source and of the destination (`findmnt -no FSTYPE,TARGET -T PATH`).
+    validations:
+      required: true
