@@ -1,0 +1,18 @@
+name: Feature request
+description: Something smv should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to move, and where smv gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What smv should do instead; how mv, cp or rsync handle it, if they do.
+    validations:
+      required: true
