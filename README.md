@@ -39,9 +39,14 @@ sudo pipx install --global smartmove     # for sudo smv (pipx 1.5 or later)
 
 Or, without a second installation: `sudo "$(command -v smv)" SOURCE DEST`.
 
-Without pipx: each [release](https://github.com/straycodelp/smartmove/releases)
-has `smv.pyz`, the whole program in one file: `python3 smv.pyz SOURCE DEST`,
-or make it executable and put it in your `PATH` as `smv`.
+Without pipx, download `smv.pyz`, the whole program in one file (Python 3.10
+or later):
+
+```bash
+curl -LO https://github.com/straycodelp/smartmove/releases/latest/download/smv.pyz
+python3 smv.pyz --help
+sudo install -m 755 smv.pyz /usr/local/bin/smv    # optional: smv for every user, sudo included
+```
 
 Linux, Python 3.10 or later, no Python dependencies. With
 `--outside-links=move` only: GNU `find`, and `findmnt` and `blkid` from
