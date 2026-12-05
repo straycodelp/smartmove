@@ -7,6 +7,7 @@ import errno
 import logging
 import os
 import re
+import signal
 import socket
 import stat
 import subprocess
@@ -373,6 +374,28 @@ def test_a_destination_directory_that_cannot_be_created_is_reported(tree, monkey
 
 
 @pytest.mark.spec("META-02")
+def test_directory_metadata_is_retried_once_after_an_error(tree, monkeypatch):
+    src, dst = tree
+    (src / "sub").chmod(0o751)
+    real_apply = fs_module.apply_directory_metadata
+    failed = []
+
+    def fail_first(path, st):
+        if path not in failed:
+            failed.append(path)
+            raise EIO
+        real_apply(path, st)
+
+    monkeypatch.setattr(fs_module, "apply_directory_metadata", fail_first)
+    mover = _mover(src, dst)
+    mover.move_directory()
+
+    assert sorted(failed) == sorted([dst, dst / "sub"])
+    assert _failed(mover) == []
+    assert stat.S_IMODE(os.stat(dst / "sub").st_mode) == 0o751
+
+
+@pytest.mark.spec("META-02")
 def test_directory_metadata_that_cannot_be_applied_is_reported(tree, monkeypatch):
     src, dst = tree
 
@@ -402,7 +425,7 @@ def test_an_interruption_while_applying_metadata_finishes_every_directory(
     def interrupt_once(path, st):
         if not interrupted:
             interrupted.append(path)
-            raise KeyboardInterrupt
+            os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C, mid-step
         applied.append(path)
         real_apply(path, st)
 
@@ -411,7 +434,8 @@ def test_an_interruption_while_applying_metadata_finishes_every_directory(
     with pytest.raises(KeyboardInterrupt):
         mover.move_directory()
 
-    assert sorted(applied) == sorted([dst, dst / "sub"])  # retried, and the rest
+    assert interrupted
+    assert sorted(applied) == sorted([dst, dst / "sub"])  # every one, then the signal
     assert stat.S_IMODE(os.stat(dst / "sub").st_mode) != 0o700
     assert stat.S_IMODE(os.stat(dst).st_mode) != 0o700
 
