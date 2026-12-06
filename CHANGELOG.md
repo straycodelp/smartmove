@@ -6,6 +6,8 @@ may change behaviour.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-06
+
 ### Fixed
 
 - A signal during the last cleanup of a cross-filesystem move no longer leaves
@@ -128,7 +130,8 @@ may change behaviour.
 - Python package with `core` and `utils` modules; imports changed.
 - `-v` disables the progress bar.
 
-[Unreleased]: https://github.com/straycodelp/smartmove/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/straycodelp/smartmove/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/straycodelp/smartmove/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/straycodelp/smartmove/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/straycodelp/smartmove/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/straycodelp/smartmove/compare/v0.3.0...v0.4.0
