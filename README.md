@@ -106,8 +106,9 @@ Across filesystems, for each entry:
 2. check the copy: same size, source unchanged while copying;
 3. give it its final name, never replacing an entry that appeared meanwhile;
 4. after 1000 entries (a hardlink group counts once) or 512 MiB, flush the
-   destination filesystem (`syncfs`), check that each source is still the
-   file that was copied, then delete the sources.
+   destination filesystem (`syncfs`; on FUSE also `fsync` each copy and its
+   directory), check that each source is still the file that was copied,
+   then delete the sources.
 
 `--verify` also hashes each source while copying and re-reads the copy after
 the flush; on a mismatch the source is kept. On tmpfs, NFS, FUSE and ZFS the
@@ -244,6 +245,8 @@ Not yet covered: power loss, ZFS, SMB, millions of files. See the
   (hardlinked data counted once), or the run stops before it starts: 20 TB
   need about 22 TB free.
 - Before Linux 5.8, `syncfs` does not report write-back errors.
+- On FUSE, a copy is on disk only if the server passes `fsync` on: mergerfs
+  does for files, not for directories.
 - A file created at the destination at the very instant it is claimed can be
   replaced on filesystems without hardlinks (FAT) or without `renameat2`.
 

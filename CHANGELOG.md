@@ -8,6 +8,9 @@ may change behaviour.
 
 ### Fixed
 
+- On a FUSE destination (mergerfs, sshfs, rclone...), sources could be
+  deleted while their copies were still only in memory: `syncfs` does not ask
+  most FUSE servers to write anything out. Each copy is now `fsync`ed first.
 - A signal right after a destination directory was created could leave it
   with mode 0700.
 
