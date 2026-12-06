@@ -93,3 +93,66 @@ def test_interruption_exit_status_and_report(topology, sig, code, tmp_path, requ
     assert (second / "untouched").exists(), "no further source is started"
     assert not (dst_base / "second").exists()
     assert [p for p in dst_base.rglob("*") if ".smartmove" in p.name] == []
+
+
+# ---------------------------------------------------------------------------
+# A signal during the last cleanup steps still leaves no temporary file and
+# applies directory metadata (SAFE-07, META-02)
+# ---------------------------------------------------------------------------
+
+CLEANUP_SIGNAL_DRIVER = textwrap.dedent("""
+    import os, signal, sys
+    from smartmove.core import filesystem
+
+    cls = filesystem.CrossFilesystemMover
+    real = getattr(cls, sys.argv[1])
+
+    def wrapper(self, *args, **kwargs):
+        os.kill(os.getpid(), signal.SIGINT)
+        return real(self, *args, **kwargs)
+
+    setattr(cls, sys.argv[1], wrapper)
+    from smartmove.cli import main
+    sys.argv = ["smv", *sys.argv[2:]]
+    main()
+    """)
+
+
+@pytest.mark.spec("EXIT-04", "SAFE-06", "SAFE-07", "META-02")
+@pytest.mark.parametrize("step", ["_close_sync_fds", "_cleanup_temp_files"])
+def test_a_signal_during_the_final_cleanup_finishes_it(step, cross_fs, tmp_path):
+    src_base, dst_base = cross_fs
+    src = src_base / "tree"
+    manifest = {}
+    for sub in ("a", "a/b", "c"):
+        (src / sub).mkdir(parents=True)
+        (src / sub).chmod(0o751)
+        (src / sub / "f.txt").write_text(f"file in {sub}")
+        manifest[f"{sub}/f.txt"] = f"file in {sub}"
+    driver = tmp_path / "driver.py"
+    driver.write_text(CLEANUP_SIGNAL_DRIVER)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(driver),
+            step,
+            "-q",
+            "--no-progress",
+            str(src),
+            str(dst_base),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 130, result.stderr
+    dst = dst_base / "tree"
+    for name, content in manifest.items():
+        copies = [p for p in (src / name, dst / name) if p.exists()]
+        assert copies and all(p.read_text() == content for p in copies), name
+    assert [p for p in dst_base.rglob("*") if ".smartmove" in p.name] == []
+    for sub in ("a", "a/b", "c"):
+        if (dst / sub).is_dir():
+            assert ((dst / sub).stat().st_mode & 0o7777) == 0o751, sub

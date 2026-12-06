@@ -458,11 +458,7 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
             self._discard_pending()
             raise
         finally:
-            self._close_sync_fds()
-            self._cleanup_temp_files()
-            # Flushed (and possibly rolled back) first: a read-only directory
-            # mode must not block removing a bad copy
-            self._apply_directory_metadata()
+            self._finish_run()
         return self.report.ok
 
     # ------------------------------------------------------------------
@@ -486,11 +482,7 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
             self._discard_pending()
             raise
         finally:
-            self._close_sync_fds()
-            self._cleanup_temp_files()
-            # After the flush (a read-only mode must not block a rollback), and
-            # also on interruption (created directories must not stay 0700)
-            self._apply_directory_metadata()
+            self._finish_run()
 
         if not self.dry_run:
             self._remove_empty_dirs()
@@ -597,28 +589,33 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
         self._dirs_ok.add(source_dir)
         return True
 
+    def _finish_run(self):
+        """Close the flush descriptors, remove temporaries, then apply directory
+        metadata: after the flush and any rollback, since a read-only mode must
+        not block removing a bad copy, and also on interruption, since created
+        directories must not stay 0700. A signal waits until all of it is done
+        (SAFE-07, META-02)."""
+        with signals_deferred():
+            self._close_sync_fds()
+            self._cleanup_temp_files()
+            self._apply_directory_metadata()
+
     def _apply_directory_metadata(self):
         """Apply source directory metadata bottom-up, after all content exists.
 
-        Every directory is handled on its own (META-02): an error or an
-        interruption on one is retried once and never stops the others; an
-        interruption is re-raised once all of them are done.
+        Every directory is handled on its own (META-02): an error on one is
+        retried once and never stops the others.
         """
-        interruption = None
         for dest_dir, source_st in reversed(self._created_dirs):
             try:
                 apply_directory_metadata(dest_dir, source_st)
                 continue
             except OSError:
                 pass
-            except BaseException as exc:  # e.g. Interrupted: finish first
-                interruption = interruption or exc
             try:
                 apply_directory_metadata(dest_dir, source_st)
             except OSError as e:
                 self._fail(dest_dir, f"Could not apply directory metadata: {e}")
-        if interruption is not None:
-            raise interruption
 
     def _remove_empty_dirs(self):
         """Remove emptied source directories whose destination exists"""

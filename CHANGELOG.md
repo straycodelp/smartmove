@@ -6,6 +6,11 @@ may change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A signal during the last cleanup of a cross-filesystem move no longer leaves
+  created directories with mode 0700 or temporary files behind.
+
 ## [0.5.1] - 2026-12-04
 
 ### Added
