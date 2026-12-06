@@ -21,9 +21,9 @@ Open decisions and work not yet scheduled. Known limits are listed in
 
 ## Testing
 
-- Power loss: replay every intermediate disk state with `dm-log-writes`.
+- Power loss: replay every intermediate disk state with `dm-log-writes`, and
+  on filesystems other than ext4.
 - Nightly CI: long Hypothesis runs and full mutation testing.
-- mergerfs and NFS topologies in CI (run by hand, as root).
 - Differential tests against GNU `mv`: exit codes, conflicts, options.
 - Hypothesis properties on ZFS, NTFS, exFAT and SMB; casefolded directories.
 - Scale: millions of files and hundreds of thousands of links (memory, time).

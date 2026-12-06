@@ -101,8 +101,8 @@ def test_on_fuse_every_copy_and_directory_is_fsynced_before_its_source_goes(
     assert ok and not src.exists()
     fsynced = [path for kind, path in journal if kind == "fsync"]
     assert sorted(fsynced) == sorted(
-        str(p) for p in (dst / "a", dst / "sub" / "b", dst, dst / "sub")
-    )  # the symlink has no data; its directory is fsynced
+        str(p) for p in (dst / "a", dst / "sub" / "b", dst, dst / "sub", dst.parent)
+    )  # the symlink has no data; dst.parent holds the new dst, and existed
     kinds = [kind for kind, _ in journal]
     first_source_unlink = min(
         i
@@ -202,3 +202,27 @@ def test_a_directory_replaced_by_a_file_is_not_fsynced_as_one(tmp_path):
     with pytest.raises(OSError) as raised:
         transfer.fsync_directory(tmp_path / "file")
     assert raised.value.errno == errno.ENOTDIR
+
+
+@pytest.mark.spec("SAFE-03", "SAFE-06")
+def test_on_fuse_new_directories_are_fsynced_up_to_one_that_existed(
+    cross_fs, journal, monkeypatch
+):
+    """A copy is found again after a power loss only if every new directory
+    on its path is recorded in the directory holding it"""
+    monkeypatch.setattr(batches, "on_fuse", lambda directory, table: True)
+    src_base, dst_base = cross_fs
+    (src_base / "tree" / "d1" / "d2").mkdir(parents=True)
+    (src_base / "tree" / "d1" / "d2" / "f").write_bytes(b"F")
+
+    mover = CrossFilesystemMover(
+        src_base / "tree", dst_base / "tree", quiet=True, show_progress=False
+    )
+    assert mover.move_directory()
+
+    dst = dst_base / "tree"
+    fsynced = [path for kind, path in journal if kind == "fsync"]
+    assert sorted(fsynced) == sorted(
+        str(p)
+        for p in (dst / "d1" / "d2" / "f", dst / "d1" / "d2", dst / "d1", dst, dst_base)
+    )

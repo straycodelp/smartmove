@@ -28,7 +28,8 @@ and flushed to disk. Nothing is overwritten unless you ask.
 `smv` copies, checks and flushes before deleting; merges directories; keeps
 links within the moved tree and, on request, links that lie outside it (for
 example a media library and its downloads folder); and reports in plain text
-or JSON. A dry run shows what a real run would do.
+or JSON. A dry run shows what a real run would do, barring I/O errors and
+the cases listed in the specification.
 
 ## Installation
 
@@ -106,9 +107,10 @@ Across filesystems, for each entry:
 2. check the copy: same size, source unchanged while copying;
 3. give it its final name, never replacing an entry that appeared meanwhile;
 4. after 1000 entries (a hardlink group counts once) or 512 MiB, flush the
-   destination filesystem (`syncfs`; on FUSE also `fsync` each copy and its
-   directory), check that each source is still the file that was copied,
-   then delete the sources.
+   destination filesystem (`syncfs`; on FUSE also `fsync` each copy, its
+   directory, and the directories holding new ones up to an existing one),
+   check that each source is still the file that was copied, then delete
+   the sources.
 
 `--verify` also hashes each source while copying and re-reads the copy after
 the flush; on a mismatch the source is kept. On tmpfs, NFS, FUSE and ZFS the
@@ -126,8 +128,8 @@ source and sparse files are written out in full.
   at the source or at the destination, and no temporary file is left. Run the
   same command again to move the rest.
 - **SIGKILL, a crash, a power loss:** nothing is deleted at the source before
-  its copy is flushed, so every file is at the source, the destination or
-  both. Files named `.smartmove-*.tmp` may remain at the destination; delete
+  its copy is flushed (on FUSE, see [Known limits](#known-limits)), so every
+  file is at the source, the destination or both. Files named `.smartmove-*.tmp` may remain at the destination; delete
   them. Running the same command again skips the files present at both
   places and lists them: compare them before deleting either.
 
@@ -219,8 +221,7 @@ left behind.
   is verified by the tests that name it; the suite fails if a rule has none.
 - **Real filesystems, no mocks.** In CI, on Python 3.10 and 3.14: ext4 and
   tmpfs as a user; as root, also btrfs, xfs, FAT and NTFS on loop devices,
-  bind mounts and nested mounts. By hand, as root: btrfs subvolumes, mergerfs
-  pools and NFS.
+  btrfs subvolumes, mergerfs pools, NFS, bind mounts and nested mounts.
 - **Generated cases.** [Hypothesis](https://hypothesis.works) builds random
   trees (hardlinks inside and outside the sources, symlinks, FIFOs,
   conflicting destinations) and moves them with every conflict option and
@@ -230,11 +231,15 @@ left behind.
   filesystem, one after the other; SIGINT, SIGTERM and I/O errors are injected
   at chosen steps. After each, every file is at the source, the destination
   or both.
+- **Power loss.** As root, on ext4 through `dm-flakey`: the destination
+  stops writing right after a source is deleted, the run is killed and the
+  disk remounted; every deleted source must be on the destination.
 - **Mutation testing.** [mutmut](https://github.com/boxed/mutmut) changes the
   code one operator at a time; every change must make a test fail, or be
   explained.
 
-Not yet covered: power loss, ZFS, SMB, millions of files. See the
+Not yet covered: power loss on other filesystems, ZFS, SMB, millions of
+files. See the
 [roadmap](https://github.com/straycodelp/smartmove/blob/main/docs/ROADMAP.md).
 
 ## Known limits
@@ -244,9 +249,10 @@ Not yet covered: power loss, ZFS, SMB, millions of files. See the
 - Across filesystems the destination needs free space for the data plus 10%
   (hardlinked data counted once), or the run stops before it starts: 20 TB
   need about 22 TB free.
-- Before Linux 5.8, `syncfs` does not report write-back errors.
+- Before Linux 5.8, `syncfs` does not report write-back errors, nor errors of
+  the filesystem's journal before 5.17.
 - On FUSE, a copy is on disk only if the server passes `fsync` on: mergerfs
-  does for files, not for directories.
+  and sshfs do for files, not for directories.
 - A file created at the destination at the very instant it is claimed can be
   replaced on filesystems without hardlinks (FAT) or without `renameat2`.
 

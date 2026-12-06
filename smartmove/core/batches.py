@@ -75,7 +75,8 @@ class DurableBatches:
 
     def _sync_through_fuse(self, batch):
         """On FUSE, fsync each copy through its final name (the server passes
-        it on to the file it wrote), then the directories holding them"""
+        it on to the file it wrote), then the directories holding them and,
+        up to one that existed before the run, those holding a new directory"""
         directories = {}
         for _pairs, _st, committed, _digest in batch:
             for entry in committed:
@@ -84,6 +85,12 @@ class DurableBatches:
                     directories[parent] = on_fuse(parent, self._mounts)
                 if directories[parent]:
                     fsync_entry(entry.path)
+        created = {path for path, _st in self._created_dirs}
+        for directory in list(directories):
+            while directories[directory] and directory in created:
+                directory = directory.parent
+                if directory not in directories:
+                    directories[directory] = on_fuse(directory, self._mounts)
         for directory, fuse in directories.items():
             if fuse:
                 fsync_directory(directory)

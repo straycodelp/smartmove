@@ -248,8 +248,9 @@ Rules are written in the present tense: "is moved" means "must be moved";
   flush succeeds are the batch's sources deleted. The flush reports a
   write-back error even if another process has already seen it. On a FUSE
   destination the flush also `fsync`s every copy through its final name, then
-  the directories holding them: `syncfs` does not ask most FUSE servers to
-  write anything out (section 13). Copies have their final names before that
+  the directories holding them and, up to one that existed before the run,
+  those holding a directory the run created: `syncfs` does not ask most FUSE
+  servers to write anything out (section 13). Copies have their final names before that
   flush: a `.smartmove-*.tmp` file is never the only copy of any data.
 - **SAFE-04** Right before deletion every source of a group is checked again
   (inode, size, modification and change time), all of them before the first

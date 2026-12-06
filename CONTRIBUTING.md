@@ -49,6 +49,8 @@ Main files:
 | `test_crash_points.py` | SIGKILL at every call that changes a filesystem, also on btrfs, xfs, mergerfs and NFS | partly |
 | `test_fault_points.py` | a failure at every step of a move: nothing lost, nothing left behind | no |
 | `test_interruption.py` | SIGINT and SIGTERM during a move | no |
+| `test_power_loss.py` | writes dropped (`dm-flakey`) right after a source is deleted, then a remount: nothing lost | yes |
+| `test_fuse_durability.py` | FUSE destinations: `fsync` of copies and directories before any source is deleted | no |
 | `test_dry_run_fidelity.py` | dry run and real run on identical trees report the same | no |
 | `test_data_safety.py`, `test_run_safety.py`, `test_hardening.py` | cross-filesystem moves: entry types, conflicts, rollback, durability, hostile trees | no |
 | `test_transfer.py`, `test_transfer_contracts.py`, `test_no_clobber_rename.py` | copy, commit, backup, no-clobber rename, `syncfs` | no |
