@@ -421,9 +421,10 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
         for source_dir, dest_dir in reversed(missing):
             source_st = os.lstat(source_dir)
             self._watch_writes(dest_dir.parent)
-            os.mkdir(dest_dir, 0o700)
-            self._created_dirs.append((dest_dir, source_st))
-            self.ledger.record_tree(dest_dir)
+            with signals_deferred():  # no directory goes unrecorded (META-02)
+                os.mkdir(dest_dir, 0o700)
+                self._created_dirs.append((dest_dir, source_st))
+                self.ledger.record_tree(dest_dir)
             self.report.directories_created += 1
 
     def _print_planned(self, pairs):
@@ -580,11 +581,12 @@ class CrossFilesystemMover(HardlinkLookup, GroupCommit, DurableBatches):
         try:
             source_st = os.lstat(source_dir)
             self._watch_writes(dest_dir.parent)
-            os.mkdir(dest_dir, 0o700)
-            self.ledger.record_tree(dest_dir)
+            with signals_deferred():  # no directory goes unrecorded (META-02)
+                os.mkdir(dest_dir, 0o700)
+                self._created_dirs.append((dest_dir, source_st))
+                self.ledger.record_tree(dest_dir)
         except OSError as e:
             return self._fail(source_dir, f"Cannot create destination directory: {e}")
-        self._created_dirs.append((dest_dir, source_st))
         self.report.directories_created += 1
         self._dirs_ok.add(source_dir)
         return True

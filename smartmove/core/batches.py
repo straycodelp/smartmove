@@ -8,9 +8,11 @@ import logging
 import os
 import stat
 
-from smartmove.core import scanner
+from smartmove.core import mounts, scanner
 from smartmove.core.transfer import (
     disk_digest,
+    fsync_directory,
+    fsync_entry,
     signals_deferred,
     source_unchanged,
     sync_filesystem,
@@ -20,6 +22,13 @@ from smartmove.core.transfer import (
 logger = logging.getLogger(__name__)
 
 STOPPED = "the run stopped before it was flushed"
+
+
+def on_fuse(directory, mount_table) -> bool:
+    """Whether directory is on a FUSE filesystem, where syncfs may not ask the
+    server to write anything out; a mount that cannot be found counts as one"""
+    mount = mounts.containing(os.path.realpath(directory), mount_table)
+    return mount is None or mount.fstype.startswith("fuse")
 
 
 class DurableBatches:
@@ -49,6 +58,7 @@ class DurableBatches:
         try:
             for device, directory in self._sync_targets(batch).items():
                 sync_filesystem(directory, self._sync_fds[device])
+            self._sync_through_fuse(batch)
         except OSError as e:
             self._pending, self._pending_bytes = [], 0
             for pairs, _st, committed, _digest in batch:
@@ -62,6 +72,28 @@ class DurableBatches:
             with signals_deferred():  # the rest of a group is handled whole
                 self._pending.remove(group)
                 self._finish(pairs, st, committed, bad_copy)
+
+    def _sync_through_fuse(self, batch):
+        """On FUSE, fsync each copy through its final name (the server passes
+        it on to the file it wrote), then the directories holding them and,
+        up to one that existed before the run, those holding a new directory"""
+        directories = {}
+        for _pairs, _st, committed, _digest in batch:
+            for entry in committed:
+                parent = entry.path.parent
+                if parent not in directories:
+                    directories[parent] = on_fuse(parent, self._mounts)
+                if directories[parent]:
+                    fsync_entry(entry.path)
+        created = {path for path, _st in self._created_dirs}
+        for directory in list(directories):
+            while directories[directory] and directory in created:
+                directory = directory.parent
+                if directory not in directories:
+                    directories[directory] = on_fuse(directory, self._mounts)
+        for directory, fuse in directories.items():
+            if fuse:
+                fsync_directory(directory)
 
     def _finish(self, pairs, st, committed, bad_copy):
         """A flushed group: checked, then its sources removed"""

@@ -20,6 +20,7 @@ class Mount:
     root: str  # directory of that filesystem shown at point
     point: str
     parent: int = 0  # id of the mount it is attached to
+    fstype: str = ""  # as mountinfo names it: ext4, fuse.mergerfs, fuseblk...
 
 
 _ESCAPE = re.compile(rb"\\([0-7]{3})")  # mountinfo escapes space, tab, \n, \\
@@ -58,6 +59,7 @@ def table() -> MountTable:
     found = MountTable()
     for line in data.splitlines():
         fields = line.split(b" ")  # pragma: no mutate (mountinfo escapes blanks)
+        types = fields.index(b"-", 6) + 1  # after the optional fields
         found.append(
             Mount(
                 int(fields[0]),
@@ -65,6 +67,7 @@ def table() -> MountTable:
                 _unescape(fields[3]),
                 _unescape(fields[4]),
                 int(fields[1]),
+                _unescape(fields[types]),
             )
         )
     return found

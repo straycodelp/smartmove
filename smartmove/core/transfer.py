@@ -142,6 +142,35 @@ def sync_filesystem(path: Path, fd: int) -> None:
         raise OSError(err, f"syncfs failed: {os.strerror(err)}", str(path))
 
 
+def fsync_entry(path: Path) -> None:
+    """Write a regular file's data and inode out through a descriptor of its
+    own; other entries hold no data. A copy its owner may not read (e.g. mode
+    0044, copied through the group) cannot be opened: an error, never a skip."""
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        return
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+# fsync of a directory refused by a filesystem that has nothing to do for it
+DIRECTORY_FSYNC_UNSUPPORTED = frozenset((errno.EINVAL, errno.EOPNOTSUPP, errno.ENOTSUP))
+
+
+def fsync_directory(path: Path) -> None:
+    """Write a directory's entries out, where the filesystem supports it"""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    except OSError as e:
+        if e.errno not in DIRECTORY_FSYNC_UNSUPPORTED:
+            raise
+    finally:
+        os.close(fd)
+
+
 def apply_ownership(path: Path, st: os.stat_result) -> bool:
     """Owner and group of st on path itself (never a symlink's target); warn
     and return False when not permitted"""

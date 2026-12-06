@@ -118,8 +118,8 @@ Rules are written in the present tense: "is moved" means "must be moved";
 - **ENTRY-07** What the destination filesystem cannot hold fails with the
   reason and stays at the source (for example symlinks, FIFOs, devices and
   hardlink groups on FAT); everything else, regular files in particular, is
-  moved. A name is always claimed without replacing anything (SAFE-01), even
-  on filesystems without hardlinks.
+  moved. A name is claimed without replacing anything (SAFE-01), also on
+  filesystems without hardlinks, except in the race described in section 13.
 
 ## 4. Metadata (META)
 
@@ -246,12 +246,20 @@ Rules are written in the present tense: "is moved" means "must be moved";
   hardlink groups or other entries, or once its copied data reaches 512 MiB;
   then the destination filesystem is flushed (`syncfs`), and only if the
   flush succeeds are the batch's sources deleted. The flush reports a
-  write-back error even if another process has already seen it.
-- **SAFE-04** Right before deletion every source is checked again (inode, size,
-  modification and change time). If it changed since it was copied, it is kept
-  and its copy is rolled back.
-- **SAFE-05** When anything fails after a copy was committed, the copy is
-  removed and a backup is put back; if that is impossible the report says so.
+  write-back error even if another process has already seen it. On a FUSE
+  destination the flush also `fsync`s every copy through its final name, then
+  the directories holding them and, up to one that existed before the run,
+  those holding a directory the run created: `syncfs` does not ask most FUSE
+  servers to write anything out (section 13). Copies have their final names before that
+  flush: a `.smartmove-*.tmp` file is never the only copy of any data.
+- **SAFE-04** Right before deletion every source of a group is checked again
+  (inode, size, modification and change time), all of them before the first
+  is deleted. If one changed since it was copied, the group's sources are all
+  kept and its copy is rolled back.
+- **SAFE-05** When anything fails after a copy was committed and before a
+  source of its group was deleted, the copy is removed and a backup is put
+  back; if that is impossible the report says so. Once a source of the group
+  was deleted, its copy is never removed: a later failure is only reported.
   Only the entry the run created is removed (same device and inode), and only
   while its backup still exists: anything else at that name is left in place.
   The same holds for copies not yet flushed when a run stops early (an error, a
@@ -261,7 +269,8 @@ Rules are written in the present tense: "is moved" means "must be moved";
   A source known in advance not to be removable (no write permission on its
   directory, a sticky directory, a mount point) fails before it is copied.
 - **SAFE-06** Nothing is ever lost: after any run, interrupted or not, every
-  source entry exists intact at the source, at the destination, or at both. The
+  source entry exists intact at the source, at the destination, or at both,
+  provided nothing else writes to it during the run (section 13). The
   only data removed on purpose is a destination file replaced by `-f`, `-u` or
   a "yes" to `-i` without `-b`.
 - **SAFE-07** After a run that ends normally or by a handled signal (EXIT-04),
@@ -353,11 +362,22 @@ Rules are written in the present tense: "is moved" means "must be moved";
 
 - Power loss and kernel crashes are not reproduced; they are approximated by
   killing the run (SIGKILL) at every call that changes a filesystem.
-- Concurrent writers are only detected at the checks of SAFE-02 and SAFE-04.
-- `syncfs` reports write-back errors from Linux 5.8; on older kernels a disk
-  error during the flush may go unnoticed. On FUSE filesystems (e.g. ntfs-3g)
-  with Linux before 5.17 the flush does not reach the filesystem process: the
-  data is only handed over to it.
+- Concurrent writers are only detected at the checks of SAFE-02 and SAFE-04,
+  and not always there: a write that keeps the size within one tick of the
+  coarse timestamp clock (every filesystem before Linux 6.13, and those
+  without fine-grained timestamps after it), a write through a shared mapping
+  not yet written back, and a write by a process that keeps the source open
+  after it was deleted (that data goes with the deleted file).
+- `syncfs` reports write-back errors from Linux 5.8, and errors of the
+  filesystem's own flush (journal, log) from Linux 5.17; on older kernels such
+  an error may go unnoticed.
+- On FUSE, `syncfs` reaches the filesystem process only for virtiofs, for
+  `fuseblk` from Linux 6.18, and for privileged servers that ask for it; the
+  `fsync`s of SAFE-03 reach any server that implements them. The kernel
+  reports success when a server does not implement `fsync`, so durability
+  depends on the server: mergerfs passes a file's `fsync` to the file on its
+  branch (on ext4, xfs and btrfs that also writes out the file's new name),
+  but not a directory's.
 - Without `renameat2(RENAME_NOREPLACE)` (Linux before 3.15, or a filesystem
   that rejects the flag), a name is claimed with `link(2)`. Where `link(2)` is
   refused too (no hardlinks, as on FAT, or `fs.protected_hardlinks`), and for
