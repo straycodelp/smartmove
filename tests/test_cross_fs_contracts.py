@@ -440,6 +440,44 @@ def test_an_interruption_while_applying_metadata_finishes_every_directory(
     assert stat.S_IMODE(os.stat(dst).st_mode) != 0o700
 
 
+@pytest.mark.spec("META-02", "EXIT-04")
+@pytest.mark.parametrize(
+    "layout, nth",
+    [
+        ({"a": "A", "sub/b": "B"}, 1),  # the walk creates the top directory
+        ({"a": "A", "sub/b": "B"}, 2),  # and then sub
+        ({"h1": "L", "sub/h2": None}, 2),  # sub created for h1's group's link
+    ],
+)
+def test_a_signal_right_after_creating_a_directory_still_gives_it_its_metadata(
+    cross_fs, monkeypatch, layout, nth
+):
+    src_base, dst_base = cross_fs
+    src, dst = src_base / "tree", dst_base / "tree"
+    _tree(src, {k: v for k, v in layout.items() if v is not None})
+    for rel, content in layout.items():
+        if content is None:  # a hardlink of the file before it
+            (src / rel).parent.mkdir(parents=True, exist_ok=True)
+            os.link(src / "h1", src / rel)
+    os.chmod(src / "sub", 0o755)
+    real_mkdir, made = os.mkdir, []
+
+    def mkdir_then_signal(path, *args, **kwargs):
+        real_mkdir(path, *args, **kwargs)
+        if str(path).startswith(str(dst)):
+            made.append(path)
+            if len(made) == nth:
+                os.kill(os.getpid(), signal.SIGINT)  # handled right after mkdir
+
+    monkeypatch.setattr(os, "mkdir", mkdir_then_signal)
+    with pytest.raises(KeyboardInterrupt):
+        _mover(src, dst).move_directory()
+
+    assert len(made) >= nth
+    for path in made:
+        assert stat.S_IMODE(os.stat(path).st_mode) != 0o700, path
+
+
 @pytest.mark.spec("SAFE-07")
 def test_a_temporary_file_that_cannot_be_removed_is_a_failure(tree, monkeypatch):
     src, dst = tree

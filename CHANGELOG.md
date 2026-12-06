@@ -6,6 +6,11 @@ may change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A signal right after a destination directory was created could leave it
+  with mode 0700.
+
 ## [0.5.2] - 2026-12-06
 
 ### Fixed
