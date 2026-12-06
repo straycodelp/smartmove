@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smartmove"
-version = "0.5.2"
+version = "0.5.3"
 description = "Move files like mv, also across filesystems, keeping hardlinks; sources are deleted only after a flushed copy"
 readme = "README.md"
 license = "MIT"

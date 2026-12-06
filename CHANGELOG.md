@@ -6,11 +6,14 @@ may change behaviour.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-06
+
 ### Fixed
 
 - On a FUSE destination (mergerfs, sshfs, rclone...), sources could be
   deleted while their copies were still only in memory: `syncfs` does not ask
-  most FUSE servers to write anything out. Each copy is now `fsync`ed first.
+  most FUSE servers to write anything out. Each copy, and each new directory
+  on its path, is now `fsync`ed first.
 - A signal right after a destination directory was created could leave it
   with mode 0700.
 
@@ -138,7 +141,8 @@ may change behaviour.
 - Python package with `core` and `utils` modules; imports changed.
 - `-v` disables the progress bar.
 
-[Unreleased]: https://github.com/straycodelp/smartmove/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/straycodelp/smartmove/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/straycodelp/smartmove/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/straycodelp/smartmove/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/straycodelp/smartmove/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/straycodelp/smartmove/compare/v0.4.0...v0.5.0
