@@ -119,7 +119,7 @@ jobs:
         id: version
         run: echo "version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)" >> "$GITHUB_OUTPUT"
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
           args: -Dsonar.projectVersion=${{ steps.version.outputs.version }}
         env:
